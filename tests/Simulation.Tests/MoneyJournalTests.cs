@@ -166,7 +166,7 @@ public sealed class MoneyJournalTests
         var world = ColonyWorlds.New();
         ColonyWorlds.Run(world, 3 * 24 + 7);
         var restored = ColonyWorld.Restore(world.Config, AsVersion3(world));
-        Assert.Equal(4, restored.State.SchemaVersion);
+        Assert.Equal(5, restored.State.SchemaVersion);
         Assert.Empty(restored.State.Journal);
         Assert.Null(restored.Finance().Yesterday);
         ColonyWorlds.Run(restored, 24);

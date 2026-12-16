@@ -5,7 +5,10 @@ using System.Linq;
 namespace Ultfront.Simulation.Colony;
 
 /// <summary>A delivery path: off-road legs to and from the magistral network plus the roads in between.</summary>
-public sealed record Route(double OffroadKm, double RoadKm, long[] Roads, int Hours, double CostPerKg);
+public sealed record Route(double OffroadKm, double RoadKm, long[] Roads, int Hours, double CostPerKg)
+{
+    public JourneyLeg[] Legs { get; init; } = [];
+}
 
 public sealed partial class ColonyWorld
 {
@@ -91,6 +94,14 @@ public sealed partial class ColonyWorld
         return list.ToArray();
     }
 
+    private readonly Dictionary<(Dir,Dir),double> terrainCosts = new();
+    private double Weighted(Dir a,Dir b)
+    {
+        if (!terrainCosts.TryGetValue((a,b),out double km))
+            terrainCosts[(a,b)] = km = Terrain.TravelKm(a,b);
+        return km;
+    }
+
     private Route MakeRoute(double offKm, double roadKm, long[] roads)
     {
         var t = Config.Transport;
@@ -103,7 +114,7 @@ public sealed partial class ColonyWorld
     {
         if (routes.TryGetValue((from, to), out var cached)) return cached;
         var t = Config.Transport;
-        double direct = DistanceKm(from, to);
+        double direct = Weighted(from, to);
         var best = MakeRoute(direct, 0, []);
         double bestCost = direct * t.OffroadPerTonneKm;
         if (State.Roads.Count > 0)
@@ -111,29 +122,62 @@ public sealed partial class ColonyWorld
             var paths = RoadPaths();
             foreach (var a in State.RoadNodes)
             {
-                double toA = DistanceKm(from, a.Position) * t.OffroadPerTonneKm;
+                double toA = Weighted(from, a.Position) * t.OffroadPerTonneKm;
                 if (toA >= bestCost) continue;
                 foreach (var (b, roadKm) in paths[a.Id].Dist)
                 {
                     if (b == a.Id) continue;
-                    double offB = DistanceKm(Node(b).Position, to);
+                    double offB = Weighted(Node(b).Position, to);
                     double cost = toA + roadKm * t.RoadPerTonneKm + offB * t.OffroadPerTonneKm;
                     if (cost >= bestCost) continue;
                     bestCost = cost;
-                    best = MakeRoute(DistanceKm(from, a.Position) + offB, roadKm, [a.Id, b]);
+                    best = MakeRoute(toA / t.OffroadPerTonneKm + offB, roadKm, [a.Id, b]);
                 }
             }
-            if (best.Roads.Length == 2) best = best with { Roads = RoadsBetween(best.Roads[0], best.Roads[1]) };
+            if (best.Roads.Length == 2)
+            {
+                long node = best.Roads[0];
+                long[] roads = RoadsBetween(node,best.Roads[1]);
+                var legs = new List<JourneyLeg>();
+                double time = 0;
+                void Leg(Dir a,Dir b,double hours,long road)
+                {
+                    if (hours < 1e-8) return;
+                    legs.Add(new JourneyLeg(a,b,time,time+hours,road));
+                    time += hours;
+                }
+                var enter = Node(node).Position;
+                Leg(from,enter,Weighted(from,enter)/t.OffroadKmh,0);
+                foreach(var id in roads)
+                {
+                    var r = State.Roads.First(x=>x.Id==id);
+                    long next = r.A==node ? r.B : r.A;
+                    Leg(Node(node).Position,Node(next).Position,r.LengthKm/t.RoadKmh,id);
+                    node=next;
+                }
+                var exit=Node(node).Position;
+                Leg(exit,to,Weighted(exit,to)/t.OffroadKmh,0);
+                best = best with { Roads = roads, Legs = legs.ToArray(), Hours = Math.Max(1,(int)Math.Ceiling(time)) };
+            }
         }
         routes[(from, to)] = best;
         return best;
     }
 
-    private long RoadRoom(Route route)
+    // Each road is charged at the hour the shipment enters it, including delayed imports.
+    private IEnumerable<(Road Road,long Hour)> Entries(Route route,bool imported)
+    {
+        long start=State.Hour+(imported?Config.Galactic.DeliveryHours:0);
+        foreach(var leg in route.Legs)
+            if(leg.Road!=0) yield return (State.Roads.First(r=>r.Id==leg.Road),start+(long)Math.Floor(leg.Start));
+    }
+
+    private long RoadRoom(Route route,bool imported=false)
     {
         if (route.Roads.Length == 0) return long.MaxValue;
         long room = long.MaxValue;
-        foreach (long id in route.Roads) room = Math.Min(room, Config.Transport.RoadCapacityKgPerHour * 1000 - State.Roads.First(r => r.Id == id).FlowThisHour);
+        foreach (var (road,hour) in Entries(route,imported))
+            room = Math.Min(room,Config.Transport.RoadCapacityKgPerHour*1000-road.Entries.GetValueOrDefault(hour));
         return Math.Max(0, room);
     }
 
@@ -180,7 +224,7 @@ public sealed partial class ColonyWorld
             for (int i = 0; i < buyers.Count; i++) Buy(g, buyers[(i + offset) % buyers.Count], sellers, galactic);
             // Once a day, in the last hour, demand of buyers about to run out that nobody could cover is a shortage
             // signal to every domestic producer. Unfilled wishes to build a reserve are not a shortage.
-            if (State.Hour % HoursPerDay != HoursPerDay - 1) continue;
+            if (State.Hour % HoursPerDay != 0) continue;
             long shortfall = buyers.Where(b => b.Urgent).Sum(b => b.Demand);
             // A seller that ends the day sold out while buyers still wanted more is underpricing too, even if those buyers
             // had cargo on the way. This part applies only to importable goods and stops at the import price, which caps what
@@ -244,7 +288,7 @@ public sealed partial class ColonyWorld
             Route? galacticRoute = null;
             if (galactic is long gp && buyer.Urgent)
             {
-                galacticRoute = Usable(RouteFor(Capital.Position, buyer.Position), Capital.Position, buyer.Position);
+                galacticRoute = Usable(RouteFor(Capital.Position, buyer.Position), Capital.Position, buyer.Position,true);
                 double delivered = gp + galacticRoute.CostPerKg;
                 if (delivered < bestDelivered) { best = null; bestRoute = galacticRoute; bestDelivered = delivered; }
                 else galacticRoute = null;
@@ -262,7 +306,7 @@ public sealed partial class ColonyWorld
             }
             long cash = State.Ledger.Balance(buyer.Account);
             long affordable = (long)Math.Floor(cash * 1000.0 / Math.Max(1e-9, bestDelivered));
-            long grams = Math.Min(Math.Min(buyer.Demand, available), Math.Min(affordable, RoadRoom(bestRoute)));
+            long grams = Math.Min(Math.Min(buyer.Demand, available), Math.Min(affordable, RoadRoom(bestRoute,fromGalaxy)));
             long pay = 0, fee = 0;
             while (grams > 0)
             {
@@ -276,8 +320,8 @@ public sealed partial class ColonyWorld
     }
 
     /// <summary>A route over full magistrals falls back to the off-road straight line.</summary>
-    private Route Usable(Route route, Dir from, Dir to) =>
-        route.Roads.Length > 0 && RoadRoom(route) == 0 ? MakeRoute(DistanceKm(from, to), 0, []) : route;
+    private Route Usable(Route route, Dir from, Dir to,bool imported=false) =>
+        route.Roads.Length > 0 && RoadRoom(route,imported) == 0 ? MakeRoute(Weighted(from, to), 0, []) : route;
 
     private void Settle(int g, Buyer buyer, Enterprise? seller, Route route, long grams, long price, long pay, long fee)
     {
@@ -293,7 +337,7 @@ public sealed partial class ColonyWorld
         else
         {
             seller.Stock[g] -= grams;
-            Pay(buyer.Account, Ledger.EnterpriseAccount(seller.Id), pay, MoneyReason.Sale, g, grams);
+            Pay(buyer.Account, Ledger.EnterpriseAccount(seller.Id), pay, buyer.Kind == BuyerKind.Foreign ? MoneyReason.Export : MoneyReason.Sale, g, grams);
             seller.RevenueToday += pay;
             haulers = CityById(seller.CityId)!;
         }
@@ -304,7 +348,8 @@ public sealed partial class ColonyWorld
             haulers.IncomeToday += fee;
             Attribute(haulers, IncomeSource.Labor, fee);
         }
-        foreach (long id in route.Roads) State.Roads.First(r => r.Id == id).FlowThisHour += grams;
+        foreach(var (road,hour) in Entries(route,seller is null))
+            road.Entries[hour]=road.Entries.GetValueOrDefault(hour)+grams;
         long deliveredPerKg = (long)Math.Ceiling(price + route.CostPerKg);
         switch (buyer.Kind)
         {
@@ -314,7 +359,7 @@ public sealed partial class ColonyWorld
                 city.Planned[g] -= Math.Min(city.Planned[g], grams);
                 city.InTransit[g] += grams;
                 city.LastPrice[g] = deliveredPerKg;
-                city.SpentToday += pay + fee;
+                city.SpentToday += pay + (city.Id == haulers.Id ? 0 : fee);
                 break;
             }
             case BuyerKind.Enterprise:
@@ -335,6 +380,8 @@ public sealed partial class ColonyWorld
         State.Shipments.Add(new Shipment
         {
             Id = NextId(), Good = g, Grams = grams, BuyerKind = buyer.Kind, BuyerId = buyer.Id,
+            DepartHour = State.Hour + (seller is null ? Config.Galactic.DeliveryHours : 0),
+            Path = route.Legs,
             ArriveHour = State.Hour + route.Hours + (seller is null ? Config.Galactic.DeliveryHours : 0),
             From = seller?.Position ?? Capital.Position, To = buyer.Position, ViaRoad = route.Roads.Length > 0, Galactic = seller is null
         });
@@ -347,6 +394,10 @@ public sealed partial class ColonyWorld
             if (s.ArriveHour > State.Hour) continue;
             switch (s.BuyerKind)
             {
+                case BuyerKind.Foreign:
+                    State.Neighbors[(int)s.BuyerId].ImportedKg += s.Grams/1000;
+                    State.Consumed[s.Good] += s.Grams;
+                    break;
                 case BuyerKind.City:
                 {
                     var c = CityById(s.BuyerId)!;

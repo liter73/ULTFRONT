@@ -31,10 +31,10 @@ public partial class PrototypeHud : Control
         // Compact camera help in the bottom-left corner; the colony interface owns the rest of the screen.
         hudPanel.SetAnchorsPreset(LayoutPreset.BottomLeft);
         hudPanel.GrowVertical = GrowDirection.Begin;
-        hudPanel.OffsetLeft = 8; hudPanel.OffsetBottom = -8; hudPanel.OffsetTop = -8; hudPanel.OffsetRight = 8;
+        hudPanel.OffsetLeft = 8; hudPanel.OffsetBottom = -8; hudPanel.OffsetTop = -8; hudPanel.OffsetRight = 454;
         var top = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
         hudPanel.AddChild(top);
-        _status = new Label();
+        _status = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart };
         top.AddChild(_status);
         _message = new Label { Modulate = new Color("f3cf8c") };
         top.AddChild(_message);
@@ -137,9 +137,9 @@ public partial class PrototypeHud : Control
     public void UpdateInfo(double delta, float height)
     {
         _noticeTime -= delta;
-        _status.Text = $"{_controls.Label("drag_select")} — обзор, выбор · {_controls.Label("command")} — отмена стройки · {_controls.Label("zoom_in")}/{_controls.Label("zoom_out")} — зум · " +
-            $"{_controls.Label("tilt_up")}/{_controls.Label("tilt_down")} — наклон · {_controls.Label("focus")} — к столице\n" +
-            $"Высота камеры: {height:0} м";
+        _status.Text = $"{_controls.Label("drag_select")} выбор · {_controls.Label("command")} отмена · {_controls.Label("zoom_in")}/{_controls.Label("zoom_out")}\n" +
+            $"{_controls.Label("tilt_up")}/{_controls.Label("tilt_down")} наклон · {_controls.Label("focus")} домой · " +
+            $"Высота {height:0} ед.";
         _message.Text = _noticeTime > 0 ? _notice : "";
         _message.Visible = _noticeTime > 0;
     }

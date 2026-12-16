@@ -42,16 +42,19 @@ public readonly record struct Dir(double X, double Y, double Z)
 public enum Owner { State, Private }
 public enum EnterpriseStatus { Working, NoWorkers, NoInputs, NoCash, StorageFull, Depleted, Overstocked }
 public enum ProjectKind { Enterprise, City, Road, Upgrade }
-public enum BuyerKind { City, Enterprise, Project }
+public enum BuyerKind { City, Enterprise, Project, Foreign }
 
 /// <summary>Money accounts. Every transfer moves an amount between two accounts, so the sum of all balances
 /// is always zero: the galaxy account (outside the star system) is the only one allowed below zero.</summary>
 public sealed class Ledger
 {
     public const long Galaxy = 1, Treasury = 2, Investors = 3;
-    public static long CityAccount(long city) => 1_000_000 + city;
-    public static long EnterpriseAccount(long enterprise) => 2_000_000 + enterprise;
-    public static long ProjectAccount(long project) => 3_000_000 + project;
+    // Low two bits identify the owner. Negative values cannot overlap legacy or system accounts.
+    public static long CityAccount(long city) => checked(-4 * city);
+    public static long EnterpriseAccount(long enterprise) => checked(-4 * enterprise - 1);
+    public static long ProjectAccount(long project) => checked(-4 * project - 2);
+    public static long Entity(long account) => -(account / 4);
+    public static long Kind(long account) => account < 0 ? -(account % 4) : -1;
     public SortedDictionary<long, long> Balances { get; set; } = new();
 
     public long Balance(long account) => Balances.TryGetValue(account, out long value) ? value : 0;
@@ -97,6 +100,7 @@ public sealed class Basin
 
 public sealed class City
 {
+    public long RegionId { get; set; }
     public long Id { get; set; }
     public string Name { get; set; } = "";
     public Dir Position { get; set; }
@@ -201,10 +205,12 @@ public sealed class Road
     public long A { get; set; }
     public long B { get; set; }
     public double LengthKm { get; set; }
-    public long FlowThisHour { get; set; }
+    public SortedDictionary<long,long> Entries { get; set; } = new();
     public long FlowYesterday { get; set; }
     public long FlowToday { get; set; }
 }
+
+public sealed record JourneyLeg(Dir From, Dir To, double Start, double End, long Road);
 
 public sealed class Shipment
 {
@@ -213,6 +219,8 @@ public sealed class Shipment
     public long Grams { get; set; }
     public BuyerKind BuyerKind { get; set; }
     public long BuyerId { get; set; }
+    public long DepartHour { get; set; }
+    public JourneyLeg[] Path { get; set; } = [];
     public long ArriveHour { get; set; }
     public Dir From { get; set; }
     public Dir To { get; set; }
@@ -225,12 +233,15 @@ public sealed record ColonyEvent(long Hour, string Text);
 /// <summary>Complete mutable world state; serialized as-is for saves and state hashes.</summary>
 public sealed class ColonyState
 {
-    public int SchemaVersion { get; set; } = 4;
+    public int SchemaVersion { get; set; } = 5;
+    public string[] GoodIds { get; set; } = [];
     public ulong Seed { get; set; }
     public long Hour { get; set; }
     public long NextId { get; set; } = 1;
     public Ledger Ledger { get; set; } = new();
     public List<Basin> Basins { get; set; } = [];
+    public List<Region> Regions { get; set; } = [];
+    public List<Neighbor> Neighbors { get; set; } = [];
     public List<City> Cities { get; set; } = [];
     public List<Enterprise> Enterprises { get; set; } = [];
     public List<Project> Projects { get; set; } = [];

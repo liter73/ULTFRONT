@@ -22,9 +22,11 @@ public sealed class PlanetCamera
         return _config.Radius / Mathf.Sin(angle) - _config.Radius;
     }
 
-    public PlanetCamera(PrototypeConfig config, Camera3D camera)
+    private readonly Globe _globe;
+    public PlanetCamera(PrototypeConfig config, Camera3D camera, Globe globe)
     {
         _config = config;
+        _globe = globe;
         Camera = camera;
         camera.Fov = config.CameraFieldOfView;
         camera.Near = 0.08f;
@@ -82,7 +84,7 @@ public sealed class PlanetCamera
         // Keep the entire camera above the tallest configured tree, not just the white sphere.
         float safeAngle = Mathf.Acos(Mathf.Clamp(_config.CameraSafeAltitude / Height, 0, 1));
         angle = Mathf.Min(angle, safeAngle);
-        Vector3 center = Normal * _config.Radius;
+        Vector3 center = Normal * Mathf.Lerp(_globe.RadiusAt(ColonyView.ToDir(Normal)),_config.Radius,overview);
         Vector3 offset = Normal * Mathf.Cos(angle) - North * Mathf.Sin(angle);
         Camera.Position = center + offset * Height;
         Vector3 lookAt = center * (1 - overview);

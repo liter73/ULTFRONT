@@ -22,7 +22,7 @@ public sealed record PlotView(int Cell, long BasinId, int Good, Owner Owner, lon
 public sealed record ProjectView(long Id, ProjectKind Kind, string Type, string Name, Owner Owner, Dir Position, Dir End, int? Cell, long? EnterpriseId,
     long SteelRequiredKg, long SteelDeliveredKg, int HoursLeft);
 public sealed record RoadView(long Id, Dir A, Dir B, double LengthKm, long FlowYesterdayKg, long CapacityKgPerHour);
-public sealed record ShipmentView(Dir From, Dir To, int Good, long Kg, bool Galactic, bool ViaRoad);
+public sealed record ShipmentView(Dir From, Dir To, int Good, long Kg, bool Galactic, bool ViaRoad, Dir Position, long HoursLeft, bool Waiting);
 /// <summary>One social category: people, shares (permille), raw influence per channel and income per source over the window
 /// (milli-credits), people a window ago, and people per city (parallel to the snapshot's cities).</summary>
 public sealed record SocialCategoryView(SocialCategory Category, long Population, int PopulationPermille, int InfluencePermille,
@@ -36,7 +36,7 @@ public sealed record ColonySnapshot(long Hour, long Treasury, long InvestorsCash
     long StateIncomeYesterday, long StateSpendingYesterday, long ImportSpendYesterday, long Population,
     GoodView[] Goods, CityView[] Cities, EnterpriseView[] Enterprises, BasinView[] Basins, PlotView[] Plots, ProjectView[] Projects,
     RoadView[] Roads, int ShipmentCount, ShipmentView[] Shipments, ColonyEvent[] Events, double PlanetRadiusKm, int GridSize,
-    SocietyView Society, FinanceView Finance)
+    SocietyView Society, FinanceView Finance, Atlas Atlas)
 {
     /// <summary>Plot state for any cell of a basin: the changed plots list first, else untouched state land.</summary>
     public PlotView? Plot(int cell)
@@ -79,6 +79,16 @@ public sealed partial class ColonyWorld
             window.Sum(d => d.Hired), window.Sum(d => d.Stabilized), window.Sum(d => d.LostStable), history);
         societyViewSource = m;
         return societyView;
+    }
+
+    private ShipmentView CargoView(Shipment cargo)
+    {
+        double elapsed=Math.Max(0,Hour-cargo.DepartHour);
+        var leg=cargo.Path.FirstOrDefault(x=>x.End>elapsed);
+        var at=leg is null
+            ? Geography.Between(cargo.From,cargo.To,elapsed/Math.Max(1,cargo.ArriveHour-cargo.DepartHour))
+            : Geography.Between(leg.From,leg.To,Math.Clamp((elapsed-leg.Start)/(leg.End-leg.Start),0,1));
+        return new(cargo.From,cargo.To,cargo.Good,cargo.Grams/1000,cargo.Galactic,cargo.ViaRoad,at,cargo.ArriveHour-Hour,Hour<cargo.DepartHour);
     }
 
     public ColonySnapshot Snapshot()
@@ -126,10 +136,10 @@ public sealed partial class ColonyWorld
         var roads = s.Roads.Select(r => new RoadView(r.Id, Node(r.A).Position, Node(r.B).Position, r.LengthKm, Kg(r.FlowYesterday),
             Config.Transport.RoadCapacityKgPerHour)).ToArray();
         var shipments = s.Shipments.Where(x => x.Grams >= 1000).Take(SnapshotShipmentLimit)
-            .Select(x => new ShipmentView(x.From, x.To, x.Good, Kg(x.Grams), x.Galactic, x.ViaRoad)).ToArray();
+            .Select(CargoView).ToArray();
         return new ColonySnapshot(s.Hour, s.Ledger.Balance(Ledger.Treasury), s.Ledger.Balance(Ledger.Investors),
             s.StateIncomeYesterday, s.StateSpendingYesterday, s.ImportSpendYesterday, s.Cities.Sum(c => c.Population),
             goods, cities, enterprises, basinViews, changed.ToArray(), projects, roads, s.Shipments.Count, shipments, s.Events.ToArray(), Config.PlanetRadiusKm, Grid.Size,
-            SocietyPicture(), Finance());
+            SocietyPicture(), Finance(), AtlasView());
     }
 }

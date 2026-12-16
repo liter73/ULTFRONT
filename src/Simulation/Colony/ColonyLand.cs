@@ -147,7 +147,7 @@ public static class BasinGenerator
                     var candidate = new List<int>();
                     double cosLimit = Math.Cos(Math.Min(Math.PI, r * 1.3 / radius));
                     for (int cell = 0; cell < centers.Length; cell++)
-                        if (centers[cell].Dot(center) >= cosLimit && !taken.Contains(cell) && Inside(shape, centers[cell], radius)) candidate.Add(cell);
+                        if (centers[cell].Dot(center) >= cosLimit && !taken.Contains(cell) && Inside(shape, centers[cell], radius) && !world.Terrain.At(centers[cell]).Water) candidate.Add(cell);
                     if (candidate.Count < MinPlots) continue;
                     double nearest = candidate.Min(c => centers[c].AngleTo(start)) * radius;
                     if (guaranteed ? nearest < rule.GuaranteeMinKm || nearest > rule.GuaranteeMaxKm : nearest < rule.OthersMinKm) continue;
@@ -303,6 +303,7 @@ public sealed partial class ColonyWorld
     {
         if (PlotAt(cell) is not { } plot) return new(0, "Это не участок бассейна.");
         if (plot.Owner != Owner.State) return new(0, "Участок уже принадлежит частному капиталу.");
+        if (Foreign(Grid.Center(cell)) || Terrain.At(Grid.Center(cell)).Water || SiteTaken(Grid.Center(cell))) return new(0, "Участок недоступен.");
         if (Occupied(cell)) return new(0, "На участке есть предприятие или стройка — продаётся только пустая земля.");
         var type = MineFor(plot.Basin.Good);
         if (type is null || !type.PrivateAllowed) return new(0, "Частникам этот ресурс добывать нельзя.");

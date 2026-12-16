@@ -116,6 +116,7 @@ public sealed partial class ColonyWorld
     private void RunDaily()
     {
         SettleFiscalDay();
+        CloseRegions();
         AdjustPrices();
         foreach (var city in State.Cities) AdjustWages(city);
         // Labor follows today's population: growth first, then jobs (and with them the social groups).
@@ -258,8 +259,9 @@ public sealed partial class ColonyWorld
         city.LaborForce = city.Population * Config.City.LaborSharePermille / 1000;
         city.Leaders = Math.Min(DesiredLeaders(city), city.LaborForce);
         city.Owners = Math.Min(DesiredOwners(city), city.LaborForce - city.Leaders);
+        var priority = RegionOf(city).Priority;
         long available = city.LaborForce - city.Leaders - city.Owners, left = available;
-        foreach (var e in State.Enterprises.Where(x => x.CityId == city.Id).OrderByDescending(x => x.Wage).ThenBy(x => x.Id))
+        foreach (var e in State.Enterprises.Where(x => x.CityId == city.Id).OrderByDescending(x => Favored(x,priority)).ThenByDescending(x => x.Wage).ThenBy(x => x.Id))
         {
             bool depleted = e.Cell is int cell && Reserve(cell) == 0, overstocked = !depleted && Overstocked(e);
             e.Workers = depleted || overstocked ? 0 : Math.Min(Capacity(e), left);

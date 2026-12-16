@@ -14,6 +14,7 @@ public partial class Bootstrap : Node3D
     public PrototypeHud Hud { get; private set; } = null!;
     public CameraControls Controls { get; private set; } = null!;
     public ColonyView Colony { get; private set; } = null!;
+    public Globe Globe { get; private set; } = null!;
     private ColonyHost _colonyHost = null!;
     private bool _dragging, _moved, _focused = true;
     private Vector2 _dragStart;
@@ -28,9 +29,11 @@ public partial class Bootstrap : Node3D
         _colonyHost = new ColonyHost(ColonyConfig.Parse(Godot.FileAccess.GetFileAsString(ColonyView.ConfigPath)));
         Vector3 home = ColonyView.ToGodot(_colonyHost.Latest.World.Cities[0].Position);
         PrototypeWorld.Build(this, Config, home);
+        Globe = new Globe(this, Config.Radius);
+        Globe.Sync(_colonyHost.Latest.World,false);
         var camera = new Camera3D { Name = "OrbitCamera", Current = true };
         AddChild(camera);
-        Orbit = new PlanetCamera(Config, camera);
+        Orbit = new PlanetCamera(Config, camera, Globe);
         Orbit.Focus(home);
         Orbit.Update(1, ViewSize);
         var layer = new CanvasLayer { Name = "Interface" };
@@ -59,6 +62,7 @@ public partial class Bootstrap : Node3D
     public override void _Input(InputEvent input)
     {
         if (Hud == null) return;
+        if (GetViewport().GuiGetFocusOwner() is LineEdit && input is InputEventKey) return;
         if (Hud.CaptureBinding(input)) { GetViewport().SetInputAsHandled(); return; }
         if (input is InputEventKey { PhysicalKeycode: Key.Escape, Pressed: true, Echo: false })
         {
@@ -78,6 +82,7 @@ public partial class Bootstrap : Node3D
     public override void _UnhandledInput(InputEvent input)
     {
         Vector2 mouse = input is InputEventMouse mouseEvent ? mouseEvent.Position : GetViewport().GetMousePosition();
+        if (GetViewport().GuiGetFocusOwner() is LineEdit && input is InputEventKey) return;
         if (!_focused || Hud.MenuOpen || BlocksPointer(mouse)) return;
         if (Pressed(input))
         {
@@ -118,7 +123,7 @@ public partial class Bootstrap : Node3D
     public override void _Process(double delta)
     {
         if (Config == null) return;
-        if ((_focused || _testing) && !Hud.MenuOpen && !OverUi)
+        if ((_focused || _testing) && !Hud.MenuOpen && !OverUi && GetViewport().GuiGetFocusOwner() is not LineEdit)
         {
             float tilt = (Controls.Held("tilt_up") ? 1 : 0) - (Controls.Held("tilt_down") ? 1 : 0);
             Orbit.ChangeTilt(tilt * (float)delta);
@@ -130,8 +135,18 @@ public partial class Bootstrap : Node3D
     public NVector3? SurfaceAt(Vector2 screen)
     {
         Vector3 from = Orbit.Camera.ProjectRayOrigin(screen), ray = Orbit.Camera.ProjectRayNormal(screen);
-        double? hit = SphereMath.RayIntersection(ToNumerics(from), ToNumerics(ray), Config.Radius);
-        return hit.HasValue ? SphereMath.Normalize(ToNumerics(from + ray * (float)hit.Value)) : null;
+        double? hit = SphereMath.RayIntersection(ToNumerics(from), ToNumerics(ray), Config.Radius+5.3f);
+        if (!hit.HasValue) return null;
+        float t = (float)hit.Value;
+        for (int i=0;i<80;i++)
+        {
+            var point = from+ray*t;
+            float gap = point.Length()-Globe.RadiusAt(ColonyView.ToDir(point));
+            if (Math.Abs(gap)<.001f) return ToNumerics(point.Normalized());
+            if (point.Dot(ray)>=0) break;
+            t += gap*.68f;
+        }
+        return null;
     }
 
     public Vector2? ProjectVisible(Vector3 point)

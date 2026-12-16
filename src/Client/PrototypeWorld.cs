@@ -14,7 +14,7 @@ public static class PrototypeWorld
         return new Basis(right, normal, right.Cross(normal).Normalized());
     }
 
-    /// <summary>Lighting, sky and the white planet. The sun stands over the given home point (the first colony).</summary>
+    /// <summary>Lighting, sky and the planet. The sun stands over the given home point (the first colony).</summary>
     public static void Build(Node3D root, PrototypeConfig config, Vector3 home)
     {
         var sky = new Sky
@@ -61,11 +61,6 @@ public static class PrototypeWorld
             DirectionalShadowSplit3 = 0.5f, DirectionalShadowBlendSplits = true,
             ShadowBias = 0.08f, ShadowNormalBias = 1.5f
         });
-        root.AddChild(new MeshInstance3D
-        {
-            Name = "WhitePlanet", Mesh = new SphereMesh
-            { Radius = config.Radius, Height = config.Radius * 2, RadialSegments = 384, Rings = 192 },
-            MaterialOverride = Material("f6f6f2")
-        });
+
     }
 }

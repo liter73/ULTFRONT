@@ -1,0 +1,143 @@
+using Godot;
+using System;
+using System.Linq;
+using Ultfront.Simulation.Colony;
+
+namespace Ultfront.Client;
+
+public partial class ColonyView
+{
+    private int layer;
+    private static readonly string[] Layers = ["Ресурсы", "Рельеф", "Границы", "Грузы"];
+    private Button layerButton = null!;
+    private bool ShowMinerals => layer == 0 || Tool == ColonyTool.Enterprise;
+    public void SetLayer(int index)
+    {
+        layer = index;
+        layerButton.Text = Layers[layer] + " ▾";
+        _app.Globe.Sync(Latest.World,layer==2);
+        _models.Minerals = ShowMinerals;
+        QueueRedraw();
+    }
+
+    private void BuildAtlasButtons(HBoxContainer row)
+    {
+        layerButton = MakeButton("Ресурсы ▾", () => SetLayer((layer+1)%4), "По очереди показать ресурсы, рельеф, границы и перевозки");
+        row.AddChild(layerButton);
+        row.AddChild(MakeButton("Регионы", OpenAtlas,"Управление областями и внешняя торговля"));
+    }
+
+    public void OpenAtlas()
+    {
+        CancelPlacement();
+        _statePanel.Visible = false;
+        SetLayer(2);
+        Select(ColonyPick.Atlas,0);
+    }
+
+    private void FocusArea(Dir center)
+    {
+        _app.Orbit.Focus(ToGodot(center));
+        _app.Orbit.Zoom(5,1,false,GetViewportRect().Size);
+    }
+
+    private void BuildOverview()
+    {
+        var world = Latest.World;
+        Title(_ => "Атлас планеты");
+        var list = Tab("Регионы",s => $"Регионов {s.Atlas.Regions.Length}   ·   Городов {s.Cities.Length}\nБирюзовая линия — граница страны. Золотая — граница между регионами. Выберите область на карте или город ниже.");
+        foreach (var city in world.Cities)
+        {
+            var reg = world.Atlas.Regions.First(r=>r.Cities.Contains(city.Id));
+            var button = MakeButton($"{city.Name}  ·  {reg.Name}", () => { FocusArea(city.Position); Select(ColonyPick.Area,city.Id); },wrap:true);
+            button.AddThemeColorOverride("font_color",Globe.RegionColor(reg.Id).Lightened(.28f));
+            list.AddChild(button);
+        }
+        var env = Tab("Природа",_=>"Смените слой кнопкой внизу карты. Щелчок по свободной земле показывает высоту, климат и условия строительства. Морская доставка обходится вчетверо дороже обычной.");
+        foreach(var b in Enum.GetValues<Biome>())
+        {
+            if (!_app.Globe.Examples.TryGetValue(b,out var location)) continue;
+            env.AddChild(MakeButton(Globe.Names[(int)b],()=>{ SetLayer(1); FocusArea(location); }));
+        }
+        var foreign = Tab("Соседи",_=>"Экспортируем только сталь сверх суточного запаса. До 100 г на жителя соседа в сутки. Слишком дорогие поставки не отправляются.");
+        for(int i=0;i<world.Atlas.Neighbors.Length;i++)
+        {
+            int index=i;
+            var n=world.Atlas.Neighbors[i];
+            foreign.AddChild(MakeButton(n.Name,()=>FocusArea(n.Center)));
+            var info=Text();
+            foreign.AddChild(info);
+            var trade=MakeButton("",()=>Run(w=>w.SetTrade(index,!w.State.Neighbors[index].Trade)));
+            foreign.AddChild(trade);
+            void Update(ColonySnapshot s)
+            {
+                if (index >= s.Atlas.Neighbors.Length) return;
+                var neighbor=s.Atlas.Neighbors[index];
+                info.Text=$"{N(neighbor.Population)} чел. · район {neighbor.Radius:0} км\nПолучено стали {N(neighbor.ImportedKg)} кг";
+                trade.Text=neighbor.Trade ? "Остановить экспорт" : "Открыть экспорт";
+            }
+            Update(world);
+            _liveActions.Add(Update);
+        }
+    }
+
+    private void BuildArea(long cityId)
+    {
+        RegionView Find(ColonySnapshot s) => s.Atlas.Regions.First(r=>r.Cities.Contains(cityId));
+        var world = Latest.World;
+        var city = world.Cities.First(c=>c.Id==cityId);
+        var region = Find(world);
+        Title(s=>Find(s).Name);
+        var page=Tab("Управление",s=>{
+            var r=Find(s);
+            return $"Центр области · {city.Name}\nГородов {r.Cities.Length}   ·   Жителей {N(r.Population)}\nЗаняты на предприятиях {N(r.Jobs)}\nПредприятий {r.Firms}   ·   Благополучие {r.Wellbeing/10.0:0.#}%\nСредства жителей {Cr(r.Cash)}\nПомощь вчера {Cr(r.PaidYesterday)}";
+        });
+        var name=new LineEdit { Text=region.Name, MaxLength=32, PlaceholderText="Название региона" };
+        page.AddChild(name);
+        page.AddChild(Text("Первыми получают работников"));
+        var priority=new OptionButton();
+        foreach(string value in new[]{"По зарплате","Фермы","Добыча","Заводы"}) priority.AddItem(value);
+        priority.Selected=(int)region.Priority;
+        page.AddChild(priority);
+        page.AddChild(Text("Помощь жителям из казны, кр/сут"));
+        var aid=new SpinBox { MinValue=0, MaxValue=1000, Value=region.DailyAid, Step=1 };
+        page.AddChild(aid);
+        page.AddChild(MakeButton("Применить",()=>{
+            string title=name.Text;
+            var policy=(Priority)priority.Selected;
+            int amount=(int)aid.Value;
+            Run(w=>w.Govern(region.Id,policy,amount,title),ok=>{if(ok) Select(ColonyPick.Area,cityId);});
+        }));
+        page.AddChild(MakeButton("Все регионы",OpenAtlas));
+        var borders=Tab("Границы",s=>$"Состав региона\n{string.Join(", ",s.Cities.Where(c=>Find(s).Cities.Contains(c.Id)).Select(c=>c.Name))}\n\nПеревести «{city.Name}» в другой регион. Если последний город уходит, прежний регион упраздняется.");
+        void Transfer(long target) => Run(w=>w.MoveCity(cityId,target),ok=>{if(ok) Select(ColonyPick.Area,cityId);});
+        foreach(var r in world.Atlas.Regions.Where(r=>r.Id!=region.Id))
+            borders.AddChild(MakeButton("В регион «"+r.Name+"»",()=>Transfer(r.Id),wrap:true));
+        if(region.Cities.Length>1) borders.AddChild(MakeButton("Выделить отдельный регион",()=>Transfer(0)));
+        if(world.Cities.Length==1) borders.AddChild(Text("Основав второй город, вы сможете объединить их в один регион."));
+        borders.AddChild(MakeButton("Все регионы",OpenAtlas));
+    }
+
+    private static string Territory(ColonySnapshot s,Dir at)
+    {
+        var atlas = s.Atlas;
+        if (atlas.Terrain.At(at).Water) return "акватория";
+        var neighbor = atlas.Neighbors.FirstOrDefault(n=>n.Center.AngleTo(at)*s.PlanetRadiusKm<=n.Radius);
+        if (neighbor != null) return neighbor.Name;
+        return Atlas.DistrictAt(atlas.Districts,at,s.PlanetRadiusKm)==null ? "вне границ" : "государство";
+    }
+
+    private void Inspect(int cell)
+    {
+        var p=_grid!.Center(cell);
+        var s=Latest.World;
+        var land=s.Atlas.Terrain.At(p);
+        var area=Atlas.DistrictAt(s.Atlas.Districts,p,s.PlanetRadiusKm);
+        var foreign=s.Atlas.Neighbors.FirstOrDefault(n=>p.AngleTo(n.Center)*s.PlanetRadiusKm<=n.Radius);
+        string owner=land.Water ? "Акватория" : foreign?.Name ?? s.Atlas.Regions.FirstOrDefault(r=>r.Id==area?.RegionId)?.Name ?? "Вне границ";
+        Title(_=>Globe.Names[(int)land.Zone]);
+        var page=Tab("Местность",_=>$"{owner}\n{p.LatitudeDeg:0.00}° широты · {p.LongitudeDeg:0.00}° долготы\nВысота {land.Elevation} м\nТемпература {land.Celsius} °C\nВлажность {land.Moisture}%\nСтоимость пути ×{land.Travel:0.##}\n\n{(land.Arable && foreign == null ? "Рельеф подходит для поселения." : "Основание поселения недоступно.")}");
+        if(!land.Water && area!=null) page.AddChild(MakeButton("Управление регионом",()=>Select(ColonyPick.Area,area.CityId)));
+        page.AddChild(MakeButton("Атлас планеты",OpenAtlas));
+    }
+}

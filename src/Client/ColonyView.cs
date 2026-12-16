@@ -9,7 +9,7 @@ using SimOwner = Ultfront.Simulation.Colony.Owner;
 
 namespace Ultfront.Client;
 
-public enum ColonyPick { None, City, Enterprise, Plot, Project, Road }
+public enum ColonyPick { None, City, Enterprise, Plot, Project, Road, Atlas, Area, Terrain }
 public enum ColonyTool { None, City, Road, Enterprise }
 
 /// <summary>
@@ -99,7 +99,7 @@ public partial class ColonyView : Control
         BuildBuildBar();
         BuildStatePanel();
         BuildSelectionPanel();
-        _hintPanel = Panel("Hint", LayoutPreset.CenterTop, -260, 46, 260, 80);
+        _hintPanel = Panel("Hint", LayoutPreset.TopWide, 351, 48, -328, 82);
         _hintPanel.MouseFilter = MouseFilterEnum.Ignore;
         _hint = new Label { HorizontalAlignment = HorizontalAlignment.Center, AutowrapMode = TextServer.AutowrapMode.WordSmart, MouseFilter = MouseFilterEnum.Ignore };
         _hintPanel.AddChild(_hint);
@@ -108,7 +108,8 @@ public partial class ColonyView : Control
         _events.AddThemeColorOverride("font_outline_color", new Color(0, 0, 0, 0.85f));
         AddChild(_events);
         _events.SetAnchorsAndOffsetsPreset(LayoutPreset.BottomLeft);
-        _events.OffsetLeft = 10; _events.OffsetRight = 560; _events.OffsetTop = -120; _events.OffsetBottom = -54;
+        _events.OffsetLeft = 10; _events.OffsetRight = 560; _events.OffsetTop = -145; _events.OffsetBottom = -76;
+        _events.ClipText = true;
         Refresh(host.Latest);
     }
 
@@ -169,9 +170,10 @@ public partial class ColonyView : Control
 
     private void BuildBuildBar()
     {
-        _build = Panel("ColonyBuildBar", LayoutPreset.BottomRight, -330, -44, -8, -8);
+        _build = Panel("ColonyBuildBar", LayoutPreset.BottomRight, -488, -44, -8, -8);
         var row = new HBoxContainer();
         _build.AddChild(row);
+        BuildAtlasButtons(row);
         var city = Config.City;
         row.AddChild(MakeButton("Город", () => StartTool(ColonyTool.City),
             $"Основать колонию: {city.FoundCost:N0} кр, {city.FoundSteelKg / 1000} т стали, {city.FoundBuildHours} ч; прибудут {city.Colonists} колонистов."));
@@ -212,7 +214,7 @@ public partial class ColonyView : Control
             int total = s.Basins.Sum(b => b.Cells.Length), sold = s.Plots.Count(p => p.Owner != SimOwner.State);
             return $"Бассейнов на планете: {s.Basins.Length}, участков в них: {N(total)}.\nПродано частному капиталу: {sold}.\n" +
                 $"Свободные деньги частного капитала: {Cr(s.InvestorsCash)}\n\n" +
-                "Вся земля бассейнов сначала принадлежит государству. Выбери свободный участок и продай его: частники платят " +
+                "Государство распоряжается участками в своих границах. Выбери свободный участок и продай его: частники платят " +
                 "столько, сколько, по их расчёту, принесёт шахта, затем сами строят её и расширяют. Добытое уходит на общий рынок, " +
                 "прибыль — владельцам, казне — налог на прибыль.";
         });
@@ -232,9 +234,9 @@ public partial class ColonyView : Control
         foreach (var action in _stateActions) action(s);
     }
 
-    private static readonly string[] SectorShort = ["Жители", "Госпредприятия", "Частн. предпр.", "Казна", "Частн. капитал", "Галактика"];
+    private static readonly string[] SectorShort = ["Жители", "Госпредприятия", "Частн. предпр.", "Казна", "Частн. капитал", "Внешний мир"];
     private static readonly string[] SectorFull =
-        ["Жители городов", "Государственные предприятия", "Частные предприятия", "Казна", "Частный капитал", "Галактика (внешний мир)"];
+        ["Жители городов", "Государственные предприятия", "Частные предприятия", "Казна", "Частный капитал", "Внешний мир (соседи и галактика)"];
 
     private static string ReasonName(MoneyReason reason) => reason switch
     {
@@ -244,11 +246,13 @@ public partial class ColonyView : Control
         MoneyReason.Import => "импорт",
         MoneyReason.Haulage => "перевозка",
         MoneyReason.Wages => "зарплата",
+        MoneyReason.RegionalAid => "региональная помощь",
+        MoneyReason.Export => "экспорт стали",
         MoneyReason.IncomeTax => "подоходный налог",
         MoneyReason.ProfitTax => "налог на прибыль",
-        MoneyReason.StateProfit => "прибыль госпредприятий",
+        MoneyReason.StateProfit => "перечисления госпредприятий",
         MoneyReason.OwnerIncome => "доход владельцев",
-        MoneyReason.CapitalIncome => "прибыль частному капиталу",
+        MoneyReason.CapitalIncome => "перечисления частному капиталу",
         MoneyReason.PublicSpending => "выплаты казны городам",
         MoneyReason.LeaderSalary => "жалованье руководства",
         MoneyReason.Subsidy => "дотация на зарплату",
@@ -314,7 +318,7 @@ public partial class ColonyView : Control
         _financeDetail = Text();
         column.AddChild(_financeDetail);
         var note = Text("Суммы в кредитах. Перемещения между владельцем и его стройкой (резерв, доплата, возврат остатка) — " +
-            "деньги того же владельца, в таблице не показаны. Галактика — внешний мир: её остаток отрицательный на сумму всех денег, пришедших в систему.");
+            "деньги того же владельца, в таблице не показаны. Внешний мир объединяет галактику и соседей. Его остаток отражает встречные потоки денег.");
         note.Theme = new Theme { DefaultFontSize = 11 };
         column.AddChild(note);
         _stateActions.Add(ShowFinance);
@@ -469,6 +473,9 @@ public partial class ColonyView : Control
         if (kind == ColonyPick.None) return;
         switch (kind)
         {
+            case ColonyPick.Atlas: BuildOverview(); break;
+            case ColonyPick.Area: BuildArea(id); break;
+            case ColonyPick.Terrain: Inspect((int)id); break;
             case ColonyPick.City: BuildCityTabs(id); break;
             case ColonyPick.Enterprise: BuildEnterpriseTabs(id); break;
             case ColonyPick.Plot: BuildPlotTabs((int)id); break;
@@ -513,6 +520,8 @@ public partial class ColonyView : Control
                 $"  нужно {N(n.RequiredKg)} кг/сут · запас {N(n.StockKg)} кг · {n.PriceMilli} кр/т")) +
                 "\n\nЖители сами покупают товары у предприятий, выбирая самое дешёвое предложение с учётом доставки.";
         });
+        var overview = _selectionTabs.GetChild<ScrollContainer>(0).GetChild<VBoxContainer>(0);
+        overview.AddChild(MakeButton("Управление регионом",()=>{SetLayer(2); Select(ColonyPick.Area,id);}));
         _cityEnterprises = Tab("Предприятия", s => s.Cities.Any(c => c.Id == id)
             ? (s.Enterprises.Any(e => e.CityId == id) ? "Работники приезжают из этого города:" : "Рядом с городом пока нет предприятий.") : null);
     }
@@ -572,9 +581,12 @@ public partial class ColonyView : Control
         Tab("Финансы", s =>
         {
             if (Find(s) is not { } e) return null;
+            var type = Config.EnterpriseTypeById(e.Type);
+            long salary = type.Workers*e.Wage*e.Level*24*Config.Fiscal.ReserveDays;
+            long net = e.RevenueYesterday-e.CostsYesterday-e.TaxYesterday;
             string payout = e.Owner == SimOwner.State ? "в казну" : "владельцам";
             return $"Касса: {Cr(e.Cash)}\n\nВчера:\n  выручка {Cr(e.RevenueYesterday)}\n  затраты {Cr(e.CostsYesterday)}\n" +
-                $"  налог на прибыль {Cr(e.TaxYesterday)}\n  прибыль {payout} {Cr(e.DividendYesterday)}";
+                $"  налог на прибыль {Cr(e.TaxYesterday)}\n  поток после налога {Cr(net)}\n  перечислено {payout} {Cr(e.DividendYesterday)}\n\nЦель резерва зарплат {Cr(salary)}. Для заводов дополнительно резервируются деньги на сырьё. Перечисление может включать стартовый капитал.";
         });
         Tab("Товары", s =>
         {
@@ -597,7 +609,8 @@ public partial class ColonyView : Control
             string group = s.Goods[p.Good].Group switch { ResourceGroup.Basic => "базовый", ResourceGroup.Moderate => "умеренный", _ => "редкий" };
             string use = p.EnterpriseId is long eid && s.Enterprises.FirstOrDefault(e => e.Id == eid) is { } ent ? $"{ent.Name}, уровень {ent.Level}"
                 : p.ProjectId is not null ? "идёт стройка" : "свободен";
-            return $"Ресурс: {s.Goods[p.Good].Name} ({group})\nВладелец: {(p.Owner == SimOwner.State ? "государство" : "частный капитал")}\n" +
+            var holder = p.Owner == SimOwner.Private ? "частный капитал" : Territory(s,at);
+            return $"Ресурс: {s.Goods[p.Good].Name} ({group})\nТерритория: {holder}\n" +
                 $"Запас участка: {N(p.RemainingTonnes)} т\nНа участке: {use}\n\n" +
                 $"Бассейн: около {basin.SizeKm:0} км, {basin.Cells.Length} участков, запас {N(basin.TotalInitialTonnes)} т\n" +
                 $"Ближайший город: «{city.Name}», {km:0} км (рабочие ездят не дальше {Config.City.CommuteKm:0} км)";
@@ -619,7 +632,7 @@ public partial class ColonyView : Control
             _liveActions.Add(s =>
             {
                 if (s.Plot(cell) is not { } p) return;
-                bool free = p.Owner == SimOwner.State && p.EnterpriseId is null && p.ProjectId is null && p.RemainingTonnes > 0;
+                bool free = Territory(s,_grid!.Center(cell)) == "государство" && p.Owner == SimOwner.State && p.EnterpriseId is null && p.ProjectId is null && p.RemainingTonnes > 0;
                 build.Visible = free;
                 sell.Visible = free;
                 open.Visible = p.EnterpriseId is not null;
@@ -792,13 +805,15 @@ public partial class ColonyView : Control
 
     public override void _Process(double delta)
     {
-        if (_host is null) return;
+        if (_host is null || _app.Hud == null) return;
         _feedbackTime -= delta;
         _refreshTimer -= delta;
         var latest = _host.Latest;
         if (!ReferenceEquals(latest, _shown) && _refreshTimer <= 0) { _refreshTimer = 0.15; Refresh(latest); }
-        string hint = Placing ? ToolHint() : "";
+        _models.Minerals = ShowMinerals;
+        string hint = Placing ? ToolHint() : layer==3 ? $"В пути {latest.World.ShipmentCount} · дорога — бирюзовый, вне дорог — жёлтый, импорт — сиреневый" : "";
         if (_feedbackTime > 0) hint = hint.Length > 0 ? hint + "\n" + _feedback : _feedback;
+        _events.Visible = !_statePanel.Visible && !_app.Hud.MenuOpen;
         _hint.Text = hint;
         _hintPanel.Visible = hint.Length > 0;
         QueueRedraw();
@@ -816,7 +831,8 @@ public partial class ColonyView : Control
         IndexBasins(s);
         if (_statePanel.Visible) RefreshState(s);
         RefreshSelection(s);
-        _events.Text = string.Join("\n", s.Events.TakeLast(4).Select(e => $"День {e.Hour / ColonyWorld.HoursPerDay + 1}: {e.Text}"));
+        _events.Text = string.Join("\n", s.Events.TakeLast(3).Select(e => $"День {e.Hour / ColonyWorld.HoursPerDay + 1}: {e.Text}"));
+        _app.Globe.Sync(s,layer==2);
         _models.Sync(s);
     }
 
@@ -834,11 +850,21 @@ public partial class ColonyView : Control
 
     // ---------- Map icons and picking ----------
 
-    public Vector2? Point(Dir at) => _app.ProjectVisible(ToGodot(at) * (_app.Config.Radius + Lift));
+    public Vector2? Point(Dir at) => _app.ProjectVisible(_app.Globe.Position(at,Lift));
 
     public bool SelectAt(Vector2 point)
     {
+        if (layer==2 && _app.SurfaceAt(point) is { } pos)
+        {
+            var s=Latest.World;
+            Dir dir=new Dir(pos.X,pos.Y,pos.Z).Normalized();
+            var district=Atlas.DistrictAt(s.Atlas.Districts,dir,s.PlanetRadiusKm);
+            if (district!=null && !s.Atlas.Terrain.At(dir).Water)
+            { Select(ColonyPick.Area,district.CityId); return true; }
+        }
         var (kind, id) = PickAt(point, true);
+        if (kind==ColonyPick.None && _app.SurfaceAt(point) is { } v)
+        { Select(ColonyPick.Terrain,_grid!.CellOf(new Dir(v.X,v.Y,v.Z))); return true; }
         Select(kind, id);
         return kind != ColonyPick.None;
     }
@@ -877,7 +903,7 @@ public partial class ColonyView : Control
                 }
         }
         // Nothing else under the cursor: the basin plot there, if any.
-        if (_app.SurfaceAt(point) is { } surface && PlotAt(new Dir(surface.X, surface.Y, surface.Z).Normalized()) is { } plot) return (ColonyPick.Plot, plot.Cell);
+        if (ShowMinerals && _app.SurfaceAt(point) is { } surface && PlotAt(new Dir(surface.X, surface.Y, surface.Z).Normalized()) is { } plot) return (ColonyPick.Plot, plot.Cell);
         return best;
     }
 
@@ -886,6 +912,7 @@ public partial class ColonyView : Control
     {
         if (ReferenceEquals(_indexedBasins, s.Basins)) return;
         _indexedBasins = s.Basins;
+        _quote = (-1,-1,null);
         _grid = new PlanetGrid(s.GridSize);
         _cellBasin.Clear();
         foreach (var b in s.Basins) foreach (int cell in b.Cells) _cellBasin[cell] = b;
@@ -899,7 +926,7 @@ public partial class ColonyView : Control
         Vector3 a = ToGodot(from), b = ToGodot(to);
         int samples = Math.Clamp((int)(a.AngleTo(b) * 180), 2, 64);
         var points = new List<Vector2?>(samples + 1);
-        for (int i = 0; i <= samples; i++) points.Add(_app.ProjectVisible(a.Slerp(b, i / (float)samples).Normalized() * (_app.Config.Radius + 0.05f)));
+        for (int i = 0; i <= samples; i++) points.Add(_app.ProjectVisible(_app.Globe.Position(ToDir(a.Slerp(b, i / (float)samples)),.10f)));
         return points;
     }
 
@@ -920,7 +947,7 @@ public partial class ColonyView : Control
         {
             float t = i * Mathf.Tau / 48;
             Vector3 p = normal * Mathf.Cos(angle) + (frame.X * Mathf.Cos(t) + frame.Z * Mathf.Sin(t)) * Mathf.Sin(angle);
-            Vector2? point = _app.ProjectVisible(p * (_app.Config.Radius + 0.05f));
+            Vector2? point = _app.ProjectVisible(_app.Globe.Position(ToDir(p),.08f));
             if (previous is Vector2 a && point is Vector2 b) DrawLine(a, b, color, 1.5f, true);
             previous = point;
         }
@@ -939,12 +966,30 @@ public partial class ColonyView : Control
         if (Tool == ColonyTool.Road && _roadStart is Dir start && _app.SurfaceAt(GetViewport().GetMousePosition()) is { } mouse)
             DrawArc(start, new Dir(mouse.X, mouse.Y, mouse.Z), new Color(1, 0.85f, 0.4f, 0.9f), 2);
 
+        if (layer==3)
+        {
+            foreach(var cargo in s.Shipments)
+            {
+                if (cargo.Waiting || Point(cargo.Position) is not Vector2 at) continue;
+                Color color=cargo.Galactic ? new Color("cc98ff") : cargo.ViaRoad ? new Color("58f3cd") : new Color("ffce72");
+                DrawCircle(at,5,outline);
+                DrawCircle(at,3,color);
+                if (at.DistanceTo(GetLocalMousePosition())<12)
+                {
+                    string text=$"{s.Goods[cargo.Good].Name} · {N(cargo.Kg)} кг · {cargo.HoursLeft} ч";
+                    DrawStringOutline(font,at+new Vector2(9,-9),text,HorizontalAlignment.Left,-1,13,3,outline);
+                    DrawString(font,at+new Vector2(9,-9),text,HorizontalAlignment.Left,-1,13,Colors.White);
+                }
+            }
+            return;
+        }
         // Up close the 3D models speak for themselves: only city labels and selection marks remain.
         bool close = _app.Orbit.Height < 30;
         string? wanted = Tool == ColonyTool.Enterprise ? Config.Enterprises.First(t => t.Id == ToolType).Resource : null;
         // Each basin carries its resource symbol at the centre; the 3D patch shows its outline and plots.
         foreach (var b in s.Basins)
         {
+            if (!ShowMinerals || _app.Orbit.Height > 1000) break;
             if (Point(b.Center) is not Vector2 p) continue;
             string id = s.Goods[b.Good].Id;
             bool highlight = wanted == id;
@@ -960,13 +1005,13 @@ public partial class ColonyView : Control
         }
         if (SelectedKind == ColonyPick.Plot && _grid is not null)
         {
-            var corners = _grid.Corners((int)SelectedId).Select(c => _app.ProjectVisible(ToGodot(c) * (_app.Config.Radius + 0.05f))).ToArray();
+            var corners = _grid.Corners((int)SelectedId).Select(c => _app.ProjectVisible(_app.Globe.Position(c,.08f))).ToArray();
             if (corners.All(c => c.HasValue))
                 for (int k = 0; k < 4; k++) DrawLine(corners[k]!.Value, corners[(k + 1) % 4]!.Value, new Color("ffe09a"), 2.5f, true);
         }
         foreach (var p in s.Projects)
         {
-            if (p.Kind == ProjectKind.Road || Point(p.Position) is not Vector2 at) continue;
+            if (_app.Orbit.Height > 500 || p.Kind == ProjectKind.Road || Point(p.Position) is not Vector2 at) continue;
             if (close && !(SelectedKind == ColonyPick.Project && SelectedId == p.Id)) continue;
             float progress = p.SteelRequiredKg == 0 ? 1 : (float)p.SteelDeliveredKg / p.SteelRequiredKg;
             DrawCircle(at, 9, outline);
@@ -976,7 +1021,7 @@ public partial class ColonyView : Control
         }
         foreach (var e in s.Enterprises)
         {
-            if (Point(e.Position) is not Vector2 at) continue;
+            if (layer==2 || _app.Orbit.Height>460 || Point(e.Position) is not Vector2 at) continue;
             var rect = new Rect2(at - new Vector2(8, 8), new Vector2(16, 16));
             if (close) { if (SelectedKind == ColonyPick.Enterprise && SelectedId == e.Id) DrawRect(rect.Grow(4), new Color("ffe09a"), false, 2); continue; }
             DrawRect(rect.Grow(1.5f), outline);
@@ -985,8 +1030,10 @@ public partial class ColonyView : Control
             DrawString(font, at + new Vector2(-5, 5), Glyphs.GetValueOrDefault(e.Type, e.Name[..1]), HorizontalAlignment.Left, -1, 12, Colors.White);
             if (SelectedKind == ColonyPick.Enterprise && SelectedId == e.Id) DrawRect(rect.Grow(4), new Color("ffe09a"), false, 2);
         }
+        var labelBoxes=new List<Rect2>();
         foreach (var c in s.Cities)
         {
+            if (_app.Orbit.Height > 550 && !c.Capital && layer!=2) continue;
             if (Point(c.Position) is not Vector2 at) continue;
             if (!close)
             {
@@ -994,11 +1041,24 @@ public partial class ColonyView : Control
                 DrawCircle(at, 9, new Color(c.Capital ? "e0b35a" : "d8d2c4"));
                 DrawRect(new Rect2(at + new Vector2(-4, -3), new Vector2(8, 7)), outline);
             }
-            string label = $"{c.Name} · {N(c.Population)}";
-            Vector2 textAt = at + new Vector2(14, 5);
+            string label = layer == 2 ? s.Atlas.Regions.First(r=>r.Cities.Contains(c.Id)).Name : $"{c.Name} · {N(c.Population)}";
+            float length = font.GetStringSize(label,HorizontalAlignment.Left,-1,13).X;
+            Vector2 textAt = at + new Vector2(14,5);
+            float limit = _selection.Visible ? _selection.GetGlobalRect().Position.X-5 : Size.X-5;
+            if(textAt.X+length>limit) textAt.X=at.X-14-length;
+            var bounds = new Rect2(textAt-new Vector2(0,14),new Vector2(length,18));
+            if(labelBoxes.Any(b=>b.Intersects(bounds)) || (_statePanel.Visible && bounds.Intersects(_statePanel.GetGlobalRect()))) continue;
+            labelBoxes.Add(bounds);
             DrawString(font, textAt + new Vector2(1, 1), label, HorizontalAlignment.Left, -1, 13, outline);
             DrawString(font, textAt, label, HorizontalAlignment.Left, -1, 13, Colors.White);
             if (SelectedKind == ColonyPick.City && SelectedId == c.Id) DrawArc(at, 15, 0, Mathf.Tau, 32, new Color("ffe09a"), 2, true);
+        }
+        if(layer==2) foreach(var n in s.Atlas.Neighbors)
+        {
+            if(Point(n.Center) is not Vector2 at) continue;
+            DrawCircle(at,6,new Color("ffa589"));
+            DrawStringOutline(font,at+new Vector2(10,4),n.Name,HorizontalAlignment.Left,-1,13,3,outline);
+            DrawString(font,at+new Vector2(10,4),n.Name,HorizontalAlignment.Left,-1,13,Colors.White);
         }
     }
 

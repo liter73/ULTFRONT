@@ -37,6 +37,7 @@ public sealed partial class ColonyWorld
         types = config.Enterprises.ToDictionary(e => e.Id, StringComparer.Ordinal);
         needGood = config.Needs.Select(n => config.GoodIndex(n.Good)).ToArray();
         Grid = PlanetGrid.For(config.PlanetRadiusKm, config.Land.PlotKm);
+        Terrain = new Geography(state.Seed, Dir.FromLatLon(config.Start.LatitudeDeg, config.Start.LongitudeDeg), RadiusKm);
         IndexPlots();
     }
 
@@ -64,7 +65,7 @@ public sealed partial class ColonyWorld
     {
         ArgumentNullException.ThrowIfNull(config);
         ulong worldSeed = seed ?? config.Seed;
-        var state = new ColonyState { Seed = worldSeed };
+        var state = new ColonyState { Seed = worldSeed, GoodIds = config.Goods.Select(g => g.Id).ToArray() };
         var world = new ColonyWorld(config, state);
         world.InitializeArrays();
         var start = config.Start;
@@ -95,6 +96,7 @@ public sealed partial class ColonyWorld
             foreach (var input in type.Inputs) world.Inflow(e.Stock, config.GoodIndex(input.Good), Kg(input.Kg) * e.Level * HoursPerDay);
             world.Pay(Ledger.Galaxy, Ledger.EnterpriseAccount(e.Id), Credits(type.WorkingCapital), MoneyReason.Endowment);
         }
+        world.InitNeighbors();
         world.AllocateLabor(capital);
         // The founders arrive with settled jobs: the starting workforce counts as stable, later hires start recent.
         capital.StableWorkers += Recent(capital);
@@ -134,6 +136,7 @@ public sealed partial class ColonyWorld
         };
         InitSociety(city);
         State.Cities.Add(city);
+        NewRegion(city);
         return city;
     }
 
@@ -152,6 +155,11 @@ public sealed partial class ColonyWorld
 
     // ---------- Player commands ----------
 
+    private bool SiteTaken(Dir at) =>
+        State.Cities.Any(c => DistanceKm(at,c.Position) < 4) ||
+        State.Enterprises.Any(e => DistanceKm(at,e.Position) < 4) ||
+        State.Projects.Any(p => p.Kind is ProjectKind.City or ProjectKind.Enterprise && DistanceKm(at,p.Position) < 4);
+
     public CommandResult FoundCity(Dir at, string name)
     {
         at = at.Normalized();
@@ -162,6 +170,11 @@ public sealed partial class ColonyWorld
             .DefaultIfEmpty(double.MaxValue).Min();
         if (nearest < rules.MinDistanceKm)
             return CommandResult.Fail($"Слишком близко к другому городу: {nearest:0} км, нужно не меньше {rules.MinDistanceKm:0} км.");
+        if (Terrain.At(at).Water || Terrain.At(at).Zone is Biome.Ice or Biome.Alpine)
+            return CommandResult.Fail("Для поселения нужна пригодная суша.");
+        if (State.Neighbors.Any(n => DistanceKm(at,n.Center) <= Reach(n)+150))
+            return CommandResult.Fail("Слишком близко к границе другого государства.");
+        if (SiteTaken(at)) return CommandResult.Fail("Площадка занята.");
         var result = StartProject(ProjectKind.City, "city", name, Owner.State, at, at, null, Credits(rules.FoundCost),
             Ledger.Galaxy, Kg(rules.FoundSteelKg), rules.FoundBuildHours, 0);
         if (result.Ok) Log($"Начато основание колонии «{name}».");
@@ -188,6 +201,9 @@ public sealed partial class ColonyWorld
             cell = p.Cell;
             at = Grid.Center(p.Cell);
         }
+        if (Foreign(at) || Terrain.At(at).Water || (typeId == "farm" && !Terrain.At(at).Arable))
+            return CommandResult.Fail("На этой территории строить нельзя.");
+        if (SiteTaken(at)) return CommandResult.Fail("Площадка занята. Отступите не менее 4 км от зданий и строек.");
         var city = NearestCity(at);
         if (city is null || DistanceKm(city.Position, at) > Config.City.CommuteKm)
             return CommandResult.Fail($"Нужен город не дальше {Config.City.CommuteKm:0} км — иначе неоткуда взять рабочих.");
@@ -212,10 +228,21 @@ public sealed partial class ColonyWorld
         if (State.Roads.Any(r => SameEnds(r, a, b)) || State.Projects.Any(p => p.Kind == ProjectKind.Road &&
             ((DistanceKm(p.Position, a) <= t.SnapKm && DistanceKm(p.End, b) <= t.SnapKm) || (DistanceKm(p.Position, b) <= t.SnapKm && DistanceKm(p.End, a) <= t.SnapKm))))
             return CommandResult.Fail("Такая магистраль уже есть или строится.");
+        int spans = Math.Max(2,(int)Math.Ceiling(km / 5));
+        double complexity = 0;
+        for (int i=0; i<=spans; i++)
+        {
+            var point = Geography.Between(a,b,i/(double)spans);
+            var land = Terrain.At(point);
+            if (Foreign(point)) return CommandResult.Fail("Трасса пересекает чужую границу.");
+            if (land.Water) return CommandResult.Fail("Трасса пересекает воду. Выберите сухопутный маршрут.");
+            complexity += land.Travel;
+        }
+        double weightedKm = km * complexity/(spans+1);
         var city = NearestCity(a) ?? Capital;
-        long steelKg = (long)Math.Ceiling(km * t.RoadSteelKgPerKm);
-        long cost = (long)Math.Ceiling(km * t.RoadCostPerKm);
-        int hours = Math.Max(1, (int)Math.Ceiling(km / 100 * t.RoadBuildHoursPer100Km));
+        long steelKg = (long)Math.Ceiling(weightedKm * t.RoadSteelKgPerKm);
+        long cost = (long)Math.Ceiling(weightedKm * t.RoadCostPerKm);
+        int hours = Math.Max(1, (int)Math.Ceiling(weightedKm / 100 * t.RoadBuildHoursPer100Km));
         var result = StartProject(ProjectKind.Road, "road", $"Магистраль {km:0} км", Owner.State, a, b, null, Credits(cost),
             Ledger.CityAccount(city.Id), Kg(steelKg), hours, 0);
         if (result.Ok) { State.Projects[^1].CityId = city.Id; Log($"Начата стройка магистрали длиной {km:0} км."); }
@@ -240,9 +267,9 @@ public sealed partial class ColonyWorld
         State.Projects.Add(project);
         // Colonists are recruited and shipped from outside; other work is paid to the builders of the nearest city.
         Pay(ownerAccount, workRecipient, workCost, workRecipient == Ledger.Galaxy ? MoneyReason.ColonyFounding : MoneyReason.ConstructionWork);
-        if (workRecipient >= 1_000_000 && workRecipient < 2_000_000)
+        if (Ledger.Kind(workRecipient) == 0)
         {
-            var builders = CityById(workRecipient - 1_000_000)!;
+            var builders = CityById(Ledger.Entity(workRecipient))!;
             builders.IncomeToday += workCost;
             Attribute(builders, IncomeSource.Labor, workCost);
         }
@@ -265,10 +292,12 @@ public sealed partial class ColonyWorld
         DeliverShipments();
         ProgressProjects();
         Produce();
-        if (State.Hour % HoursPerDay == 0) RunDaily();
         TradeHour();
         Consume();
-        foreach (var road in State.Roads) { road.FlowToday += road.FlowThisHour; road.FlowThisHour = 0; }
+        if (State.Hour % HoursPerDay == 0) SettleExports();
+        foreach (var road in State.Roads)
+            if (road.Entries.Remove(State.Hour,out var grams)) road.FlowToday += grams;
+        if (State.Hour % HoursPerDay == 0) RunDaily();
     }
 
     // ---------- Projects ----------
@@ -346,6 +375,7 @@ public sealed partial class ColonyWorld
             foreach (var c in State.Cities) inTransit += c.InTransit[g];
             foreach (var e in State.Enterprises) inTransit += e.InTransit[g];
             if (g == steel) foreach (var p in State.Projects) inTransit += p.SteelInTransit;
+            inTransit += State.Shipments.Where(s => s.BuyerKind == BuyerKind.Foreign && s.Good == g).Sum(s => s.Grams);
             if (inTransit != State.Shipments.Where(s => s.Good == g).Sum(s => s.Grams))
                 throw new InvalidOperationException($"Good {Config.Goods[g].Id}: buyers expect different cargo than is on the way.");
         }
@@ -357,6 +387,8 @@ public sealed partial class ColonyWorld
                 throw new InvalidOperationException($"Enterprise {e.Id} has a bad level or plot.");
         if (State.Enterprises.Where(e => e.Cell is not null).GroupBy(e => e.Cell).Any(g => g.Count() > 1))
             throw new InvalidOperationException("Two mines on one plot.");
+        if (State.Roads.Any(r=>r.Entries.Any(e=>e.Key<=Hour || e.Value<=0 || e.Value>Config.Transport.RoadCapacityKgPerHour*1000)))
+            throw new InvalidOperationException("Invalid road reservation.");
         CheckSociety();
         CheckJournal();
     }
@@ -368,10 +400,38 @@ public sealed partial class ColonyWorld
     public static ColonyWorld Restore(ColonyConfig config, ColonyState state)
     {
         ArgumentNullException.ThrowIfNull(state);
-        if (state.SchemaVersion is not (2 or 3 or 4)) throw new ArgumentException("Unsupported colony save version.");
+        if (state.SchemaVersion is not (2 or 3 or 4 or 5)) throw new ArgumentException("Unsupported colony save version.");
+        bool legacy = state.SchemaVersion < 5;
+        if (legacy)
+        {
+            state.GoodIds = ["coal","iron","oil","copper","gold","tungsten","food","steel","fuel","goods","luxury"];
+            static long Upgrade(long id) => id switch
+            {
+                >= 3_000_000 => Ledger.ProjectAccount(id - 3_000_000),
+                >= 2_000_000 => Ledger.EnterpriseAccount(id - 2_000_000),
+                >= 1_000_000 => Ledger.CityAccount(id - 1_000_000),
+                _ => id
+            };
+            state.Ledger.Balances = new(state.Ledger.Balances.ToDictionary(x => Upgrade(x.Key), x => x.Value));
+            state.DayOpening = new(state.DayOpening.ToDictionary(x => Upgrade(x.Key), x => x.Value));
+            foreach (var line in state.JournalToday.Concat(state.Journal.SelectMany(d => d.Lines)))
+            { line.From = Upgrade(line.From); line.To = Upgrade(line.To); }
+        }
+        if (state.GoodIds == null || !state.GoodIds.SequenceEqual(config.Goods.Select(g => g.Id)))
+            throw new ArgumentException("Состав или порядок товаров изменился. Нужна миграция сохранения.");
         var world = new ColonyWorld(config, state);
+        if (legacy && state.Regions.Count == 0)
+        {
+            foreach(var c in state.Cities) world.NewRegion(c);
+            world.InitNeighbors();
+        }
+        if (state.Regions.Select(r => r.Id).Distinct().Count() != state.Regions.Count ||
+            state.Cities.Any(c => state.Regions.All(r => r.Id != c.RegionId)) ||
+            state.Regions.Any(r => r.Id <= 0 || !Enum.IsDefined(r.Priority) || r.DailyAid is < 0 or > 1000 ||
+                state.Cities.All(c => c.RegionId != r.Id))) throw new ArgumentException("Повреждены сведения о регионах.");
         if (state.SchemaVersion == 2) world.MigrateFrom2();
         if (state.SchemaVersion == 3) world.MigrateFrom3();
+        state.SchemaVersion = 5;
         var so = config.Society;
         int width = CategoryCount * SourceCount;
         int n = config.Goods.Length;

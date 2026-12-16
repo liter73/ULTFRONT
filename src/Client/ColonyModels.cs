@@ -17,18 +17,22 @@ public sealed class ColonyModels
     private const float RoadLift = 0.03f, BasinLift = 0.015f, PlotLift = 0.025f;
     private readonly Node3D _root;
     private readonly float _radius;
+    private readonly Globe _globe;
+    public bool Minerals { set => _basins.Visible = value; }
     private readonly Dictionary<string, StandardMaterial3D> _materials = new();
+    private BasinView[]? _lastBasins;
     private string _key = "";
     private string _basinKey = "";
     private readonly Node3D _basins;
 
-    public ColonyModels(Node3D parent, float radius)
+    public ColonyModels(Bootstrap parent, float radius)
     {
         _root = new Node3D { Name = "ColonyModels" };
         parent.AddChild(_root);
         _basins = new Node3D { Name = "ColonyBasins" };
         parent.AddChild(_basins);
         _radius = radius;
+        _globe = parent.Globe;
     }
 
     public int Count => _root.GetChildCount() + _basins.GetChildCount();
@@ -40,6 +44,11 @@ public sealed class ColonyModels
 
     public void Sync(ColonySnapshot s)
     {
+        if (!ReferenceEquals(_lastBasins,s.Basins))
+        {
+            _lastBasins=s.Basins;
+            _key=_basinKey="";
+        }
         string key = Key(s);
         if (key == _key) return;
         _key = key;
@@ -54,7 +63,7 @@ public sealed class ColonyModels
 
     private static string Key(ColonySnapshot s)
     {
-        var b = new StringBuilder();
+        var b = new StringBuilder().Append(s.Atlas.Terrain.Seed);
         foreach (var c in s.Cities) b.Append('c').Append(c.Id).Append(':').Append(c.Population / 400).Append(':').Append(c.Tier);
         foreach (var e in s.Enterprises) b.Append('e').Append(e.Id).Append(':').Append(e.Level);
         foreach (var p in s.Plots) if (p.Owner != Owner.State) b.Append('o').Append(p.Cell);
@@ -69,7 +78,7 @@ public sealed class ColonyModels
     private Node3D Anchor(string name, Dir at, float scale = ModelScale)
     {
         Vector3 normal = ColonyView.ToGodot(at);
-        var node = new Node3D { Name = name, Basis = PrototypeWorld.SurfaceBasis(normal).Scaled(Vector3.One * scale), Position = normal * _radius };
+        var node = new Node3D { Name = name, Basis = PrototypeWorld.SurfaceBasis(normal).Scaled(Vector3.One * scale), Position = _globe.Position(at) };
         _root.AddChild(node);
         return node;
     }
@@ -143,7 +152,7 @@ public sealed class ColonyModels
     /// lighter so single plots read), with a darker outline along the basin edge.</summary>
     private void SyncBasins(ColonySnapshot s)
     {
-        string key = s.GridSize + ":" + string.Join(",", s.Basins.Select(b => b.Id + "/" + b.Cells.Length));
+        string key = s.Atlas.Terrain.Seed + "/" + s.GridSize + ":" + string.Join(",", s.Basins.Select(b => b.Id + "/" + b.Cells.Length));
         if (key == _basinKey) return;
         _basinKey = key;
         foreach (Node child in _basins.GetChildren()) { _basins.RemoveChild(child); child.QueueFree(); }
@@ -167,7 +176,7 @@ public sealed class ColonyModels
                 var (_, i, j) = grid.Decompose(cell);
                 Color shade = (i + j) % 2 == 0 ? color.Lightened(0.12f) : color;
                 shade.A = 0.5f;
-                var corners = grid.Corners(cell).Select(c => ColonyView.ToGodot(c) * (_radius + BasinLift)).ToArray();
+                var corners = grid.Corners(cell).Select(c => _globe.Position(c,BasinLift)).ToArray();
                 Quad(tool, corners, shade);
                 var neighbors = grid.Neighbors(cell);
                 for (int k = 0; k < 4; k++)
@@ -202,7 +211,7 @@ public sealed class ColonyModels
         var tool = new SurfaceTool();
         tool.Begin(Mesh.PrimitiveType.Triangles);
         Color color = OwnerColor(Owner.Private) with { A = 0.6f };
-        foreach (var p in owned) Quad(tool, grid.Corners(p.Cell).Select(c => ColonyView.ToGodot(c) * (_radius + PlotLift)).ToArray(), color);
+        foreach (var p in owned) Quad(tool, grid.Corners(p.Cell).Select(c => _globe.Position(c,PlotLift)).ToArray(), color);
         var material = new StandardMaterial3D
         {
             VertexColorUseAsAlbedo = true, Transparency = BaseMaterial3D.TransparencyEnum.Alpha, CullMode = BaseMaterial3D.CullModeEnum.Disabled, Roughness = 1
@@ -234,7 +243,7 @@ public sealed class ColonyModels
             Vector3 n = a.Slerp(b, i / (float)samples).Normalized();
             Vector3 ahead = a.Slerp(b, Mathf.Min(1, (i + 1) / (float)samples)).Normalized() - a.Slerp(b, Mathf.Max(0, (i - 1) / (float)samples)).Normalized();
             Vector3 side = ahead.Cross(n).Normalized() * width / 2;
-            Vector3 center = n * (_radius + RoadLift);
+            Vector3 center = _globe.Position(ColonyView.ToDir(n),RoadLift);
             Vector3 left = center - side, right = center + side;
             if (prevLeft is Vector3 pl && prevRight is Vector3 pr)
                 foreach (var v in new[] { pl, pr, right, pl, right, left }) { tool.SetNormal(v.Normalized()); tool.AddVertex(v); }

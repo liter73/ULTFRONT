@@ -243,7 +243,7 @@ public sealed class SocietyTests
         var world = ColonyWorlds.New();
         ColonyWorlds.Run(world, 5 * 24 + 7);
         var restored = ColonyWorld.Restore(world.Config, AsVersion2(world));
-        Assert.Equal(4, restored.State.SchemaVersion);
+        Assert.Equal(5, restored.State.SchemaVersion);
         var m = restored.MeasureSociety();
         Assert.Equal(restored.State.Cities.Sum(c => c.Population), m.Population.Sum());
         Assert.Equal(restored.Capital.Employed, restored.Capital.StableWorkers);

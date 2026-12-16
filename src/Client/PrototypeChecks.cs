@@ -231,7 +231,7 @@ public partial class PrototypeChecks : Node
         var start = view.Latest.World;
         Check(start.Cities.Length == 1 && start.Hour == 0 && view.Latest.Speed == 0 && start.Enterprises.Length == 4,
             "Colony starts paused with one city and its state enterprises from config/colony.json");
-        Check(app.FindChild("Region*", true, false) == null, "Old region markers are gone");
+        Check(start.Atlas.Regions.Length == 1 && start.Atlas.Neighbors.Length == 2, "Capital region and autonomous neighbors");
         var city = start.Cities[0];
         orbit.Focus(ColonyView.ToGodot(city.Position));
         orbit.Update(10, size);
@@ -345,7 +345,36 @@ public partial class PrototypeChecks : Node
         Check(view.FinanceWindowButton.ButtonPressed && view.FinanceDetailText.Contains("сутки 1–"),
             "Finance period switch shows the whole kept journal");
         view.ToggleStatePanel();
-        await Frames(2);
+        await view.Host.Step(320);
+        await Frames(3);
+        view.OpenAtlas();
+        orbit.Focus(view.HomeDirection);
+        orbit.Zoom(3,1,false,size); orbit.Update(10,size);
+        await Frames(5);
+        Check(view.SelectionTabCount == 3, "Atlas tabs loaded");
+        Check(view.Latest.World.Atlas.Regions.Length>=2,"Completed colony has its own region");
+        await Screenshot("regions");
+        await Click(view.Point(city.Position)!.Value,MouseButton.Left);
+        Check(view.SelectedKind==ColonyPick.Area, "Political map selects district");
+        await Screenshot("management");
+        var apply = app.FindChildren("*","Button",true,false).OfType<Button>().First(b=>b.Text=="Применить");
+        var transfer = app.FindChildren("*","SpinBox",true,false).OfType<SpinBox>().First(b=>b.IsVisibleInTree());
+        transfer.Value = 12;
+        await Click(apply.GetGlobalRect().GetCenter(),MouseButton.Left);
+        await Until(()=>view.Latest.World.Atlas.Regions.Any(r=>r.DailyAid==12));
+        Check(view.Latest.World.Atlas.Regions[0].DailyAid==12,"Apply button sends regional aid to simulation");
+        await view.Host.Step(24);
+        Check(view.Latest.World.Atlas.Regions[0].PaidYesterday==12000,"Aid reaches households at daily close");
+        view.ClearSelection();
+        view.SetLayer(1);
+        orbit.Zoom(10,1,false,size); orbit.Update(10,size);
+        await Frames(4);
+        await Screenshot("terrain");
+        Check(app.Globe.RiverSegments>0 && app.Globe.Examples.Count==12,"Drainage and twelve landscape zones");
+        orbit.Focus(ColonyView.ToGodot(app.Globe.Examples[Biome.Alpine]));
+        orbit.ChangeTilt(.92f); orbit.Update(10,size);
+        await Frames(4);
+        await Screenshot("highlands");
     }
 
     // Commands run on the colony worker thread; wait in real time, since headless frames can be very short.

@@ -12,7 +12,7 @@ public enum MoneyReason
 {
     Endowment, ColonistSavings, Sale, Import, Haulage, Wages, IncomeTax, ProfitTax, StateProfit, OwnerIncome, CapitalIncome,
     PublicSpending, LeaderSalary, Subsidy, CapitalInjection, LandSale, ConstructionWork, ColonyFounding, ConstructionReserve,
-    ConstructionTopUp, ConstructionRefund, WorkingCapital
+    ConstructionTopUp, ConstructionRefund, WorkingCapital, RegionalAid, Export
 }
 
 /// <summary>All transfers of one day between two accounts for one reason and good, summed (money in milli-credits, goods in grams).</summary>
@@ -87,11 +87,11 @@ public sealed partial class ColonyWorld
         Ledger.Galaxy => MoneySector.Galaxy,
         Ledger.Treasury => MoneySector.Government,
         Ledger.Investors => MoneySector.PrivateCapital,
-        >= 3_000_000 => OwnerSector(ProjectOwner(account - 3_000_000)),
-        >= 2_000_000 => (State.Enterprises.FirstOrDefault(e => e.Id == account - 2_000_000) ??
+        _ when Ledger.Kind(account) == 2 => OwnerSector(ProjectOwner(Ledger.Entity(account))),
+        _ when Ledger.Kind(account) == 1 => (State.Enterprises.FirstOrDefault(e => e.Id == Ledger.Entity(account)) ??
             throw new InvalidOperationException($"Unknown enterprise account {account}.")).Owner == Owner.State
             ? MoneySector.StateEnterprises : MoneySector.PrivateEnterprises,
-        >= 1_000_000 => MoneySector.Households,
+        _ when Ledger.Kind(account) == 0 => MoneySector.Households,
         _ => throw new InvalidOperationException($"Unknown account {account}.")
     };
 
