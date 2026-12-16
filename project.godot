@@ -1,0 +1,31 @@
+; Engine configuration file.
+; Edit through Godot where possible.
+config_version=5
+
+[application]
+
+config/name="ULTFRONT — основа проекта"
+run/main_scene="res://scenes/Main.tscn"
+config/features=PackedStringArray("4.7", "C#", "Forward Plus")
+
+[display]
+
+window/size/viewport_width=960
+window/size/viewport_height=600
+window/size/window_width_override=960
+window/size/window_height_override=600
+window/size/min_width=960
+window/size/min_height=600
+window/stretch/mode="canvas_items"
+
+[dotnet]
+
+project/assembly_name="Ultfront"
+
+[rendering]
+
+renderer/rendering_method="forward_plus"
+anti_aliasing/quality/msaa_3d=1
+lights_and_shadows/directional_shadow/size=4096
+lights_and_shadows/directional_shadow/soft_shadow_filter_quality=4
+environment/defaults/default_clear_color=Color(0.055, 0.07, 0.09, 1)

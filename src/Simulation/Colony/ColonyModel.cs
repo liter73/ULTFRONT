@@ -1,0 +1,275 @@
+using System;
+using System.Collections.Generic;
+using System.Text.Json.Serialization;
+
+namespace Ultfront.Simulation.Colony;
+
+/// <summary>Unit direction from the planet centre. +Y is north, longitude 0 lies on +Z, +X is east.</summary>
+public readonly record struct Dir(double X, double Y, double Z)
+{
+    public static Dir FromLatLon(double latitudeDeg, double longitudeDeg)
+    {
+        double lat = latitudeDeg * Math.PI / 180, lon = longitudeDeg * Math.PI / 180;
+        return new Dir(Math.Cos(lat) * Math.Sin(lon), Math.Sin(lat), Math.Cos(lat) * Math.Cos(lon));
+    }
+    [JsonIgnore] public double Length => Math.Sqrt(X * X + Y * Y + Z * Z);
+    public Dir Normalized()
+    {
+        double length = Length;
+        if (!(length > 1e-12) || !double.IsFinite(length)) throw new ArgumentException("Direction must be finite and non-zero.");
+        return new Dir(X / length, Y / length, Z / length);
+    }
+    public double Dot(Dir other) => X * other.X + Y * other.Y + Z * other.Z;
+    public Dir Cross(Dir o) => new(Y * o.Z - Z * o.Y, Z * o.X - X * o.Z, X * o.Y - Y * o.X);
+    [JsonIgnore] public double LatitudeDeg => Math.Asin(Math.Clamp(Y, -1, 1)) * 180 / Math.PI;
+    [JsonIgnore] public double LongitudeDeg => Math.Atan2(X, Z) * 180 / Math.PI;
+    /// <summary>Angle in radians; atan2 form stays accurate for very close points.</summary>
+    public double AngleTo(Dir other) => Math.Atan2(Cross(other).Length, Math.Clamp(Dot(other), -1, 1));
+    /// <summary>Point at the given bearing (radians from north, clockwise) and angular distance.</summary>
+    public Dir Offset(double bearing, double angle)
+    {
+        Dir north = new Dir(0, 1, 0);
+        Dir east = north.Cross(this);
+        if (east.Length < 1e-9) east = new Dir(1, 0, 0);
+        east = east.Normalized();
+        Dir up = Cross(east).Normalized();
+        double s = Math.Sin(angle), c = Math.Cos(angle);
+        double n = Math.Cos(bearing) * s, e = Math.Sin(bearing) * s;
+        return new Dir(X * c + up.X * n + east.X * e, Y * c + up.Y * n + east.Y * e, Z * c + up.Z * n + east.Z * e).Normalized();
+    }
+}
+
+public enum Owner { State, Private }
+public enum EnterpriseStatus { Working, NoWorkers, NoInputs, NoCash, StorageFull, Depleted, Overstocked }
+public enum ProjectKind { Enterprise, City, Road, Upgrade }
+public enum BuyerKind { City, Enterprise, Project }
+
+/// <summary>Money accounts. Every transfer moves an amount between two accounts, so the sum of all balances
+/// is always zero: the galaxy account (outside the star system) is the only one allowed below zero.</summary>
+public sealed class Ledger
+{
+    public const long Galaxy = 1, Treasury = 2, Investors = 3;
+    public static long CityAccount(long city) => 1_000_000 + city;
+    public static long EnterpriseAccount(long enterprise) => 2_000_000 + enterprise;
+    public static long ProjectAccount(long project) => 3_000_000 + project;
+    public SortedDictionary<long, long> Balances { get; set; } = new();
+
+    public long Balance(long account) => Balances.TryGetValue(account, out long value) ? value : 0;
+    public void Transfer(long from, long to, long amount)
+    {
+        if (amount < 0 || from == to) throw new ArgumentException("Transfer needs a nonnegative amount between two accounts.");
+        if (amount == 0) return;
+        if (from != Galaxy && Balance(from) < amount) throw new InvalidOperationException($"Account {from} cannot pay {amount}.");
+        Balances[from] = checked(Balance(from) - amount);
+        Balances[to] = checked(Balance(to) + amount);
+    }
+    /// <summary>Pays at most what the account holds; returns the amount actually moved.</summary>
+    public long TransferUpTo(long from, long to, long amount)
+    {
+        long paid = from == Galaxy ? amount : Math.Min(amount, Math.Max(0, Balance(from)));
+        Transfer(from, to, paid);
+        return paid;
+    }
+    public long Sum()
+    {
+        long sum = 0;
+        foreach (long value in Balances.Values) sum = checked(sum + value);
+        return sum;
+    }
+}
+
+/// <summary>
+/// A continuous zone of one resource made of grid plots (see <see cref="PlanetGrid"/>). Every plot has its own owner
+/// and its own reserve; at most one mine stands on a plot. Arrays are parallel to <see cref="Cells"/>.
+/// </summary>
+public sealed class Basin
+{
+    public long Id { get; set; }
+    public int Good { get; set; }
+    public Dir Center { get; set; }
+    /// <summary>Nominal diameter the shape was grown from; the real outline is irregular.</summary>
+    public double SizeKm { get; set; }
+    public int[] Cells { get; set; } = [];
+    public long[] InitialGrams { get; set; } = [];
+    public long[] RemainingGrams { get; set; } = [];
+    public Owner[] Owners { get; set; } = [];
+}
+
+public sealed class City
+{
+    public long Id { get; set; }
+    public string Name { get; set; } = "";
+    public Dir Position { get; set; }
+    public long FoundedHour { get; set; }
+    public long Population { get; set; }
+    public long GrowthCarry { get; set; }
+    public int Tier { get; set; }
+    public int WellbeingPermille { get; set; } = 1000;
+    /// <summary>Working-age residents; the rest of the population (children, retired, dependants) does not work.</summary>
+    public long LaborForce { get; set; }
+    public long Employed { get; set; }
+    /// <summary>State leadership living here: colony or city administration and directors of state enterprises.</summary>
+    public long Leaders { get; set; }
+    /// <summary>Owners and managers of the private enterprises of this city.</summary>
+    public long Owners { get; set; }
+    /// <summary>Workers who have kept a job for the whole stable period.</summary>
+    public long StableWorkers { get; set; }
+    /// <summary>Recently hired workers by days since hiring (index 0 = today); the last slot becomes stable next day.</summary>
+    public long[] RecentByDay { get; set; } = [];
+    /// <summary>Today's household income attributed to social category × income source (see SocialCategory, IncomeSource).</summary>
+    public long[] CategoryIncomeToday { get; set; } = [];
+    /// <summary>Closed days of attributed income, a ring of InfluenceWindowDays rows of CategoryIncomeToday.</summary>
+    public long[] IncomeLog { get; set; } = [];
+    public long[] Stock { get; set; } = [];
+    public long[] InTransit { get; set; } = [];
+    public long[] Planned { get; set; } = [];
+    public long[] ConsumeCarry { get; set; } = [];
+    public long[] RequiredToday { get; set; } = [];
+    public long[] ConsumedToday { get; set; } = [];
+    public long[] RequiredYesterday { get; set; } = [];
+    public long[] ConsumedYesterday { get; set; } = [];
+    /// <summary>Last delivered price per kg (milli-credits) seen by these households, used for planning.</summary>
+    public long[] LastPrice { get; set; } = [];
+    public long IncomeToday { get; set; }
+    public long IncomeYesterday { get; set; }
+    public long SpentToday { get; set; }
+    public long SpentYesterday { get; set; }
+    public long BudgetToday { get; set; }
+}
+
+public sealed class Enterprise
+{
+    public long Id { get; set; }
+    public string Type { get; set; } = "";
+    public Owner Owner { get; set; }
+    public long CityId { get; set; }
+    public Dir Position { get; set; }
+    /// <summary>Basin plot a mine stands on; null for enterprises near a city.</summary>
+    public int? Cell { get; set; }
+    /// <summary>Expansion level: each level adds the type's worker places (and so output at full staff).</summary>
+    public int Level { get; set; } = 1;
+    public long Workers { get; set; }
+    public long Wage { get; set; }
+    public long WorkCarry { get; set; }
+    public EnterpriseStatus Status { get; set; }
+    public long[] Stock { get; set; } = [];
+    public long[] InTransit { get; set; } = [];
+    /// <summary>Asking price per kg (milli-credits) for each output good; zero for goods it does not sell.</summary>
+    public long[] Price { get; set; } = [];
+    public long[] LastInputPrice { get; set; } = [];
+    /// <summary>Grams buyers wanted from this seller today but could not get (it was their cheapest source).</summary>
+    public long[] UnmetToday { get; set; } = [];
+    public long[] UnmetYesterday { get; set; } = [];
+    public long ProducedToday { get; set; }
+    public long ProducedYesterday { get; set; }
+    public long RevenueToday { get; set; }
+    public long RevenueYesterday { get; set; }
+    public long CostsToday { get; set; }
+    public long CostsYesterday { get; set; }
+    public long TaxYesterday { get; set; }
+    public long DividendYesterday { get; set; }
+}
+
+public sealed class Project
+{
+    public long Id { get; set; }
+    public ProjectKind Kind { get; set; }
+    public string Type { get; set; } = "";
+    public string Name { get; set; } = "";
+    public Owner Owner { get; set; }
+    public Dir Position { get; set; }
+    public Dir End { get; set; }
+    public int? Cell { get; set; }
+    /// <summary>Enterprise being expanded, for upgrade projects.</summary>
+    public long? EnterpriseId { get; set; }
+    public long CityId { get; set; }
+    public long SteelRequired { get; set; }
+    public long SteelDelivered { get; set; }
+    public long SteelInTransit { get; set; }
+    public int HoursLeft { get; set; }
+}
+
+public sealed class RoadNode
+{
+    public long Id { get; set; }
+    public Dir Position { get; set; }
+}
+
+public sealed class Road
+{
+    public long Id { get; set; }
+    public long A { get; set; }
+    public long B { get; set; }
+    public double LengthKm { get; set; }
+    public long FlowThisHour { get; set; }
+    public long FlowYesterday { get; set; }
+    public long FlowToday { get; set; }
+}
+
+public sealed class Shipment
+{
+    public long Id { get; set; }
+    public int Good { get; set; }
+    public long Grams { get; set; }
+    public BuyerKind BuyerKind { get; set; }
+    public long BuyerId { get; set; }
+    public long ArriveHour { get; set; }
+    public Dir From { get; set; }
+    public Dir To { get; set; }
+    public bool ViaRoad { get; set; }
+    public bool Galactic { get; set; }
+}
+
+public sealed record ColonyEvent(long Hour, string Text);
+
+/// <summary>Complete mutable world state; serialized as-is for saves and state hashes.</summary>
+public sealed class ColonyState
+{
+    public int SchemaVersion { get; set; } = 4;
+    public ulong Seed { get; set; }
+    public long Hour { get; set; }
+    public long NextId { get; set; } = 1;
+    public Ledger Ledger { get; set; } = new();
+    public List<Basin> Basins { get; set; } = [];
+    public List<City> Cities { get; set; } = [];
+    public List<Enterprise> Enterprises { get; set; } = [];
+    public List<Project> Projects { get; set; } = [];
+    public List<RoadNode> RoadNodes { get; set; } = [];
+    public List<Road> Roads { get; set; } = [];
+    public List<Shipment> Shipments { get; set; } = [];
+    /// <summary>Average traded price per kg seen across the market (milli-credits), per good.</summary>
+    public long[] MarketPrice { get; set; } = [];
+    public long[] TradedToday { get; set; } = [];
+    public long[] TradedValueToday { get; set; } = [];
+    public long[] TradedYesterday { get; set; } = [];
+    public long[] ImportedToday { get; set; } = [];
+    public long[] ImportedYesterday { get; set; } = [];
+    public long ImportSpendToday { get; set; }
+    public long ImportSpendYesterday { get; set; }
+    public long StateIncomeToday { get; set; }
+    public long StateIncomeYesterday { get; set; }
+    public long StateSpendingYesterday { get; set; }
+    public long SubsidiesToday { get; set; }
+    public long SubsidiesYesterday { get; set; }
+    /// <summary>State income of the last closed days (ring of InfluenceWindowDays), for the administration channel.</summary>
+    public long[] StateIncomeLog { get; set; } = [];
+    public long HiredToday { get; set; }
+    public long StabilizedToday { get; set; }
+    public long LostStableToday { get; set; }
+    /// <summary>Daily society records: every day of the last HistoryDays, every 30th day before that.</summary>
+    public List<SocietyDay> SocietyHistory { get; set; } = [];
+    /// <summary>Goods that entered the system from outside (start stocks, colonist packs, galactic imports), in grams.</summary>
+    public long[] ExternalInflow { get; set; } = [];
+    /// <summary>Goods that left the economy by consumption, construction or wear, in grams.</summary>
+    public long[] Consumed { get; set; } = [];
+    public long[] Produced { get; set; } = [];
+    public List<ColonyEvent> Events { get; set; } = [];
+    /// <summary>Money journal of the open day: transfers summed by accounts, reason and good (docs/rules/finance.md).</summary>
+    public List<JournalLine> JournalToday { get; set; } = [];
+    /// <summary>Closed journal days, the last FinanceRules.JournalDays of them.</summary>
+    public List<JournalDay> Journal { get; set; } = [];
+    /// <summary>Money of each sector just before the oldest kept journal day.</summary>
+    public long[] JournalBase { get; set; } = [];
+    /// <summary>Every account's money at the start of the open day.</summary>
+    public SortedDictionary<long, long> DayOpening { get; set; } = new();
+}

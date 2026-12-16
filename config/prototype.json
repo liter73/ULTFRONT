@@ -1,0 +1,18 @@
+{
+  "PlanetCircumference": 3000.0,
+  "CameraMinDistance": 8.0,
+  "CameraStartDistance": 85.0,
+  "CameraMaxScreenFraction": 0.25,
+  "CameraFieldOfView": 55.0,
+  "CameraMaxTiltDegrees": 65.0,
+  "CameraTiltSpeedDegrees": 45.0,
+  "DragThresholdPixels": 5.0,
+  "CameraSafeAltitude": 6.0,
+  "SunEnergy": 2.6,
+  "SunElevationDegrees": 34.0,
+  "SunAzimuthDegrees": 225.0,
+  "SunAngularDistance": 4.0,
+  "AmbientEnergy": 0.9,
+  "Exposure": 1.1,
+  "IndirectLightIntensity": 0.65
+}

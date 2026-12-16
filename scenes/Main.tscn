@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://src/Client/Bootstrap.cs" id="1_bootstrap"]
+
+[node name="PlanetPrototype" type="Node3D"]
+script = ExtResource("1_bootstrap")

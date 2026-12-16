@@ -1,0 +1,412 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Ultfront.Simulation.Core;
+
+namespace Ultfront.Simulation.Colony;
+
+public sealed record CommandResult(bool Ok, string Message)
+{
+    public static CommandResult Fail(string message) => new(false, message);
+}
+
+/// <summary>
+/// Colony economy of one planet: cities, resource basins split into plots, enterprises, magistral roads and a market of direct deals.
+/// Advances in whole game hours; daily processes run every 24th hour. No engine, frame or wall-clock dependency.
+/// </summary>
+public sealed partial class ColonyWorld
+{
+    public const int HoursPerDay = 24;
+    private const int MaxEvents = 40;
+    public ColonyConfig Config { get; }
+    public ColonyState State { get; private set; }
+    private readonly int goodCount;
+    private readonly int steel;
+    private readonly Dictionary<string, EnterpriseType> types;
+    private readonly int[] needGood;
+
+    private ColonyWorld(ColonyConfig config, ColonyState state)
+    {
+        config.Validate();
+        Config = config;
+        State = state;
+        goodCount = config.Goods.Length;
+        steel = config.GoodIndex("steel");
+        types = config.Enterprises.ToDictionary(e => e.Id, StringComparer.Ordinal);
+        needGood = config.Needs.Select(n => config.GoodIndex(n.Good)).ToArray();
+        Grid = PlanetGrid.For(config.PlanetRadiusKm, config.Land.PlotKm);
+        IndexPlots();
+    }
+
+    public PlanetGrid Grid { get; }
+    public long Hour => State.Hour;
+    public double RadiusKm => Config.PlanetRadiusKm;
+    public double DistanceKm(Dir a, Dir b) => a.AngleTo(b) * Config.PlanetRadiusKm;
+    public EnterpriseType TypeOf(Enterprise e) => types[e.Type];
+    public City? CityById(long id) => State.Cities.FirstOrDefault(c => c.Id == id);
+    public City Capital => State.Cities[0];
+    private long[] Goods() => new long[goodCount];
+    private static long Kg(long kg) => checked(kg * ColonyConfig.GramsPerKg);
+    private static long Credits(long credits) => checked(credits * ColonyConfig.MilliPerCredit);
+    /// <summary>Price of a mass: grams times milli-credits per kg, rounded up so no deal is free.</summary>
+    public static long Value(long grams, long pricePerKg) => (long)(((Int128)grams * pricePerKg + 999) / 1000);
+    private long NextId() => State.NextId++;
+    private void Log(string text)
+    {
+        State.Events.Add(new(State.Hour, text));
+        if (State.Events.Count > MaxEvents) State.Events.RemoveAt(0);
+    }
+
+    /// <summary>New game: generated basins, the first colony, its starting enterprises and opening money.</summary>
+    public static ColonyWorld Create(ColonyConfig config, ulong? seed = null)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        ulong worldSeed = seed ?? config.Seed;
+        var state = new ColonyState { Seed = worldSeed };
+        var world = new ColonyWorld(config, state);
+        world.InitializeArrays();
+        var start = config.Start;
+        Dir capitalAt = Dir.FromLatLon(start.LatitudeDeg, start.LongitudeDeg);
+        BasinGenerator.Generate(world, capitalAt, new RandomStreams(worldSeed));
+        var capital = world.AddCity(start.Name, capitalAt, start.Population);
+        world.Pay(Ledger.Galaxy, Ledger.Treasury, Credits(start.Treasury), MoneyReason.Endowment);
+        world.Pay(Ledger.Galaxy, Ledger.Investors, Credits(config.Investors.StartCapital), MoneyReason.Endowment);
+        world.Pay(Ledger.Galaxy, Ledger.CityAccount(capital.Id), Credits(start.HouseholdCash), MoneyReason.Endowment);
+        foreach (var flow in start.Stock) world.Inflow(capital.Stock, config.GoodIndex(flow.Good), Kg(flow.Kg));
+        int ring = 0;
+        foreach (string typeId in start.Enterprises)
+        {
+            var type = config.EnterpriseTypeById(typeId);
+            Dir at; int? cell = null;
+            if (type.Site == EnterpriseSite.Basin)
+            {
+                // The nearest free state plot of the guaranteed basin.
+                int good = config.GoodIndex(type.Resource!);
+                var plot = world.Plots.Where(p => p.Basin.Good == good && !world.Occupied(p.Cell))
+                    .OrderBy(p => world.Grid.Center(p.Cell).AngleTo(capitalAt)).ThenBy(p => p.Cell).First();
+                cell = plot.Cell; at = world.Grid.Center(plot.Cell);
+            }
+            else at = capitalAt.Offset(ring++ * 2.1 + 0.6, 16 / config.PlanetRadiusKm);
+            var e = world.AddEnterprise(type, Owner.State, capital.Id, at, cell);
+            if (type.Site == EnterpriseSite.Basin) e.Level = config.Land.StartMineLevel;
+            // Starting plants arrive with a day of raw materials so the first hour does not trigger imports.
+            foreach (var input in type.Inputs) world.Inflow(e.Stock, config.GoodIndex(input.Good), Kg(input.Kg) * e.Level * HoursPerDay);
+            world.Pay(Ledger.Galaxy, Ledger.EnterpriseAccount(e.Id), Credits(type.WorkingCapital), MoneyReason.Endowment);
+        }
+        world.AllocateLabor(capital);
+        // The founders arrive with settled jobs: the starting workforce counts as stable, later hires start recent.
+        capital.StableWorkers += Recent(capital);
+        Array.Clear(capital.RecentByDay);
+        state.HiredToday = 0;
+        world.PlanHouseholds();
+        world.Log($"Основана колония «{capital.Name}», население {capital.Population}.");
+        world.RecordSociety();
+        world.CheckInvariants();
+        return world;
+    }
+
+    private void InitializeArrays()
+    {
+        State.MarketPrice = Config.Goods.Select(g => g.BasePrice).ToArray();
+        State.TradedToday = Goods(); State.TradedValueToday = Goods(); State.TradedYesterday = Goods();
+        State.ImportedToday = Goods(); State.ImportedYesterday = Goods();
+        State.ExternalInflow = Goods(); State.Consumed = Goods(); State.Produced = Goods();
+        State.StateIncomeLog = new long[Config.Society.InfluenceWindowDays];
+        State.JournalBase = new long[SectorCount];
+    }
+
+    private void Inflow(long[] stock, int good, long grams)
+    {
+        stock[good] = checked(stock[good] + grams);
+        State.ExternalInflow[good] = checked(State.ExternalInflow[good] + grams);
+    }
+
+    private City AddCity(string name, Dir at, long population)
+    {
+        var city = new City
+        {
+            Id = NextId(), Name = name, Position = at, Population = population, FoundedHour = State.Hour,
+            Stock = Goods(), InTransit = Goods(), Planned = Goods(), ConsumeCarry = Goods(), RequiredToday = Goods(),
+            ConsumedToday = Goods(), RequiredYesterday = Goods(), ConsumedYesterday = Goods(),
+            LastPrice = Config.Goods.Select(g => g.BasePrice).ToArray()
+        };
+        InitSociety(city);
+        State.Cities.Add(city);
+        return city;
+    }
+
+    private Enterprise AddEnterprise(EnterpriseType type, Owner owner, long cityId, Dir at, int? cell)
+    {
+        var e = new Enterprise
+        {
+            Id = NextId(), Type = type.Id, Owner = owner, CityId = cityId, Position = at, Cell = cell,
+            Wage = Config.Market.StartWagePerHour, Stock = Goods(), InTransit = Goods(), Price = Goods(),
+            LastInputPrice = Config.Goods.Select(g => g.BasePrice).ToArray(), Status = EnterpriseStatus.NoWorkers, UnmetToday = Goods(), UnmetYesterday = Goods()
+        };
+        foreach (var output in type.Outputs) e.Price[Config.GoodIndex(output.Good)] = Config.Goods[Config.GoodIndex(output.Good)].BasePrice;
+        State.Enterprises.Add(e);
+        return e;
+    }
+
+    // ---------- Player commands ----------
+
+    public CommandResult FoundCity(Dir at, string name)
+    {
+        at = at.Normalized();
+        if (string.IsNullOrWhiteSpace(name)) name = $"Колония {State.Cities.Count + 1}";
+        var rules = Config.City;
+        double nearest = State.Cities.Select(c => DistanceKm(c.Position, at))
+            .Concat(State.Projects.Where(p => p.Kind == ProjectKind.City).Select(p => DistanceKm(p.Position, at)))
+            .DefaultIfEmpty(double.MaxValue).Min();
+        if (nearest < rules.MinDistanceKm)
+            return CommandResult.Fail($"Слишком близко к другому городу: {nearest:0} км, нужно не меньше {rules.MinDistanceKm:0} км.");
+        var result = StartProject(ProjectKind.City, "city", name, Owner.State, at, at, null, Credits(rules.FoundCost),
+            Ledger.Galaxy, Kg(rules.FoundSteelKg), rules.FoundBuildHours, 0);
+        if (result.Ok) Log($"Начато основание колонии «{name}».");
+        return result;
+    }
+
+    /// <summary>Player command: build a state enterprise. A mine goes on the state plot under the given point.</summary>
+    public CommandResult BuildEnterprise(string typeId, Dir at) => BuildEnterprise(typeId, at, Owner.State);
+
+    private CommandResult BuildEnterprise(string typeId, Dir at, Owner owner)
+    {
+        if (!types.TryGetValue(typeId, out var type)) return CommandResult.Fail("Неизвестный тип предприятия.");
+        if (owner == Owner.Private && !type.PrivateAllowed) return CommandResult.Fail("Частникам это строить нельзя.");
+        at = at.Normalized();
+        int? cell = null;
+        if (type.Site == EnterpriseSite.Basin)
+        {
+            var plot = PlotAt(at);
+            if (plot is not { } p || Config.Goods[p.Basin.Good].Id != type.Resource)
+                return CommandResult.Fail($"{type.Name} строится только на участке бассейна: {Config.Goods[Config.GoodIndex(type.Resource!)].Name}.");
+            if (p.Owner != owner) return CommandResult.Fail(owner == Owner.State ? "Участок принадлежит частному капиталу." : "Это не участок частного капитала.");
+            if (Occupied(p.Cell)) return CommandResult.Fail("На участке уже есть предприятие или стройка.");
+            if (p.Basin.RemainingGrams[p.Index] == 0) return CommandResult.Fail("Запас участка исчерпан.");
+            cell = p.Cell;
+            at = Grid.Center(p.Cell);
+        }
+        var city = NearestCity(at);
+        if (city is null || DistanceKm(city.Position, at) > Config.City.CommuteKm)
+            return CommandResult.Fail($"Нужен город не дальше {Config.City.CommuteKm:0} км — иначе неоткуда взять рабочих.");
+        var result = StartProject(ProjectKind.Enterprise, type.Id, type.Name, owner, at, at, cell, Credits(type.BuildCost),
+            Ledger.CityAccount(city.Id), Kg(type.BuildSteelKg), type.BuildHours, Credits(type.WorkingCapital));
+        if (result.Ok)
+        {
+            State.Projects[^1].CityId = city.Id;
+            Log($"{(owner == Owner.State ? "Государство" : "Частный капитал")} начинает стройку: {type.Name} у города «{city.Name}».");
+        }
+        return result;
+    }
+
+    public CommandResult BuildRoad(Dir from, Dir to)
+    {
+        from = from.Normalized(); to = to.Normalized();
+        var t = Config.Transport;
+        Dir a = SnapToNode(from) ?? from, b = SnapToNode(to) ?? to;
+        double km = DistanceKm(a, b);
+        if (km < 2 * t.SnapKm) return CommandResult.Fail("Магистраль слишком короткая.");
+        if (km > t.MaxRoadKm) return CommandResult.Fail($"Магистраль длиннее {t.MaxRoadKm:0} км — разбей её на участки.");
+        if (State.Roads.Any(r => SameEnds(r, a, b)) || State.Projects.Any(p => p.Kind == ProjectKind.Road &&
+            ((DistanceKm(p.Position, a) <= t.SnapKm && DistanceKm(p.End, b) <= t.SnapKm) || (DistanceKm(p.Position, b) <= t.SnapKm && DistanceKm(p.End, a) <= t.SnapKm))))
+            return CommandResult.Fail("Такая магистраль уже есть или строится.");
+        var city = NearestCity(a) ?? Capital;
+        long steelKg = (long)Math.Ceiling(km * t.RoadSteelKgPerKm);
+        long cost = (long)Math.Ceiling(km * t.RoadCostPerKm);
+        int hours = Math.Max(1, (int)Math.Ceiling(km / 100 * t.RoadBuildHoursPer100Km));
+        var result = StartProject(ProjectKind.Road, "road", $"Магистраль {km:0} км", Owner.State, a, b, null, Credits(cost),
+            Ledger.CityAccount(city.Id), Kg(steelKg), hours, 0);
+        if (result.Ok) { State.Projects[^1].CityId = city.Id; Log($"Начата стройка магистрали длиной {km:0} км."); }
+        return result;
+    }
+
+    /// <summary>Owner pays the work (to the given recipient) and funds an escrow for steel purchases and working capital.</summary>
+    private CommandResult StartProject(ProjectKind kind, string type, string name, Owner owner, Dir at, Dir end, int? cell,
+        long workCost, long workRecipient, long steelGrams, int hours, long workingCapital)
+    {
+        long ownerAccount = owner == Owner.State ? Ledger.Treasury : Ledger.Investors;
+        long steelPrice = Math.Max(State.MarketPrice[steel], Config.Goods[steel].BasePrice);
+        long escrow = checked(Value(steelGrams, steelPrice) * 3 / 2 + workingCapital);
+        long total = checked(workCost + escrow);
+        if (State.Ledger.Balance(ownerAccount) < total)
+            return CommandResult.Fail($"Не хватает денег: нужно {total / ColonyConfig.MilliPerCredit:N0} кр., есть {State.Ledger.Balance(ownerAccount) / ColonyConfig.MilliPerCredit:N0} кр.");
+        var project = new Project
+        {
+            Id = NextId(), Kind = kind, Type = type, Name = name, Owner = owner, Position = at, End = end, Cell = cell,
+            SteelRequired = steelGrams, HoursLeft = hours, CityId = Capital.Id
+        };
+        State.Projects.Add(project);
+        // Colonists are recruited and shipped from outside; other work is paid to the builders of the nearest city.
+        Pay(ownerAccount, workRecipient, workCost, workRecipient == Ledger.Galaxy ? MoneyReason.ColonyFounding : MoneyReason.ConstructionWork);
+        if (workRecipient >= 1_000_000 && workRecipient < 2_000_000)
+        {
+            var builders = CityById(workRecipient - 1_000_000)!;
+            builders.IncomeToday += workCost;
+            Attribute(builders, IncomeSource.Labor, workCost);
+        }
+        Pay(ownerAccount, Ledger.ProjectAccount(project.Id), escrow, MoneyReason.ConstructionReserve);
+        return new(true, $"Стройка начата: {name}.");
+    }
+
+    public City? NearestCity(Dir at) => State.Cities.OrderBy(c => c.Position.AngleTo(at)).ThenBy(c => c.Id).FirstOrDefault();
+
+    // ---------- Time ----------
+
+    public void AdvanceHours(int hours)
+    {
+        for (int i = 0; i < hours; i++) AdvanceOneHour();
+    }
+
+    public void AdvanceOneHour()
+    {
+        State.Hour++;
+        DeliverShipments();
+        ProgressProjects();
+        Produce();
+        if (State.Hour % HoursPerDay == 0) RunDaily();
+        TradeHour();
+        Consume();
+        foreach (var road in State.Roads) { road.FlowToday += road.FlowThisHour; road.FlowThisHour = 0; }
+    }
+
+    // ---------- Projects ----------
+
+    private void ProgressProjects()
+    {
+        foreach (var p in State.Projects.ToArray())
+        {
+            if (p.SteelDelivered < p.SteelRequired) continue;
+            if (--p.HoursLeft > 0) continue;
+            State.Consumed[steel] = checked(State.Consumed[steel] + p.SteelDelivered);
+            State.Projects.Remove(p);
+            completing = p;
+            long account = Ledger.ProjectAccount(p.Id), ownerAccount = p.Owner == Owner.State ? Ledger.Treasury : Ledger.Investors;
+            switch (p.Kind)
+            {
+                case ProjectKind.Enterprise:
+                {
+                    var type = types[p.Type];
+                    var e = AddEnterprise(type, p.Owner, p.CityId, p.Position, p.Cell);
+                    Pay(account, Ledger.EnterpriseAccount(e.Id), State.Ledger.Balance(account), MoneyReason.WorkingCapital);
+                    AllocateLabor(CityById(p.CityId)!);
+                    Log($"Построено: {type.Name} ({(p.Owner == Owner.State ? "государственное" : "частное")}).");
+                    break;
+                }
+                case ProjectKind.City:
+                {
+                    var rules = Config.City;
+                    var city = AddCity(p.Name, p.Position, rules.Colonists);
+                    Pay(Ledger.Galaxy, Ledger.CityAccount(city.Id), Credits(checked(rules.Colonists * rules.ColonistCash)), MoneyReason.ColonistSavings);
+                    foreach (var flow in rules.ColonistStock) Inflow(city.Stock, Config.GoodIndex(flow.Good), Kg(flow.Kg));
+                    Pay(account, ownerAccount, State.Ledger.Balance(account), MoneyReason.ConstructionRefund);
+                    AllocateLabor(city);
+                    PlanCity(city);
+                    Log($"Прибыли колонисты: основана колония «{city.Name}», {city.Population} человек.");
+                    break;
+                }
+                case ProjectKind.Road:
+                    AddRoad(p.Position, p.End);
+                    Pay(account, ownerAccount, State.Ledger.Balance(account), MoneyReason.ConstructionRefund);
+                    Log($"Открыта {p.Name.ToLowerInvariant()}.");
+                    break;
+                case ProjectKind.Upgrade:
+                {
+                    Pay(account, ownerAccount, State.Ledger.Balance(account), MoneyReason.ConstructionRefund);
+                    if (State.Enterprises.FirstOrDefault(x => x.Id == p.EnterpriseId) is not { } e) break;
+                    e.Level++;
+                    AllocateLabor(CityById(e.CityId)!);
+                    Log($"Расширено: {types[e.Type].Name}, уровень {e.Level}.");
+                    break;
+                }
+            }
+            completing = null;
+        }
+    }
+
+    // ---------- Checks, hashing, saves ----------
+
+    /// <summary>Money sums to zero; every gram is accounted for as stock, cargo, held construction steel or recorded flow.</summary>
+    public void CheckInvariants()
+    {
+        if (State.Ledger.Sum() != 0) throw new InvalidOperationException("Money was created or destroyed.");
+        foreach (var (account, balance) in State.Ledger.Balances)
+            if (account != Ledger.Galaxy && balance < 0) throw new InvalidOperationException($"Account {account} is negative.");
+        for (int g = 0; g < goodCount; g++)
+        {
+            long held = 0;
+            foreach (var c in State.Cities) held = checked(held + c.Stock[g]);
+            foreach (var e in State.Enterprises) held = checked(held + e.Stock[g]);
+            foreach (var s in State.Shipments) if (s.Good == g) held = checked(held + s.Grams);
+            if (g == steel) foreach (var p in State.Projects) held = checked(held + p.SteelDelivered);
+            long expected = checked(State.ExternalInflow[g] + State.Produced[g] - State.Consumed[g]);
+            if (held != expected) throw new InvalidOperationException($"Good {Config.Goods[g].Id}: {held} g held, {expected} g expected.");
+            long inTransit = 0;
+            foreach (var c in State.Cities) inTransit += c.InTransit[g];
+            foreach (var e in State.Enterprises) inTransit += e.InTransit[g];
+            if (g == steel) foreach (var p in State.Projects) inTransit += p.SteelInTransit;
+            if (inTransit != State.Shipments.Where(s => s.Good == g).Sum(s => s.Grams))
+                throw new InvalidOperationException($"Good {Config.Goods[g].Id}: buyers expect different cargo than is on the way.");
+        }
+        foreach (var b in State.Basins)
+            for (int i = 0; i < b.Cells.Length; i++)
+                if (b.RemainingGrams[i] < 0 || b.RemainingGrams[i] > b.InitialGrams[i]) throw new InvalidOperationException("Plot reserve out of range.");
+        foreach (var e in State.Enterprises)
+            if (e.Level < 1 || e.Level > types[e.Type].MaxLevel || (e.Cell is int c ? PlotAt(c) is null : types[e.Type].Site == EnterpriseSite.Basin))
+                throw new InvalidOperationException($"Enterprise {e.Id} has a bad level or plot.");
+        if (State.Enterprises.Where(e => e.Cell is not null).GroupBy(e => e.Cell).Any(g => g.Count() > 1))
+            throw new InvalidOperationException("Two mines on one plot.");
+        CheckSociety();
+        CheckJournal();
+    }
+
+    public static JsonSerializerOptions SaveOptions() => new() { WriteIndented = false, IncludeFields = false };
+    public string ExportJson() => JsonSerializer.Serialize(State, SaveOptions());
+    public string StateHash() => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(State, SaveOptions())));
+
+    public static ColonyWorld Restore(ColonyConfig config, ColonyState state)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        if (state.SchemaVersion is not (2 or 3 or 4)) throw new ArgumentException("Unsupported colony save version.");
+        var world = new ColonyWorld(config, state);
+        if (state.SchemaVersion == 2) world.MigrateFrom2();
+        if (state.SchemaVersion == 3) world.MigrateFrom3();
+        var so = config.Society;
+        int width = CategoryCount * SourceCount;
+        int n = config.Goods.Length;
+        bool Ok(long[] a) => a is not null && a.Length == n;
+        if (!Ok(state.MarketPrice) || !Ok(state.TradedToday) || !Ok(state.TradedValueToday) || !Ok(state.ImportedToday) ||
+            !Ok(state.Produced) || !Ok(state.Consumed) || !Ok(state.ExternalInflow) || state.Cities.Count == 0 ||
+            state.Basins.Any(b => b.InitialGrams.Length != b.Cells.Length || b.RemainingGrams.Length != b.Cells.Length || b.Owners.Length != b.Cells.Length) ||
+            state.Cities.Any(c => !Ok(c.Stock) || !Ok(c.InTransit) || !Ok(c.Planned) || !Ok(c.LastPrice)) ||
+            state.Enterprises.Any(e => !world.types.ContainsKey(e.Type) || !Ok(e.Stock) || !Ok(e.Price) || !Ok(e.InTransit) || !Ok(e.UnmetToday)) ||
+            state.StateIncomeLog.Length != so.InfluenceWindowDays || state.SocietyHistory.Any(d => d.Population.Length != CategoryCount || d.InfluencePermille.Length != CategoryCount) ||
+            state.Cities.Any(c => c.RecentByDay.Length != so.StableAfterDays || c.CategoryIncomeToday.Length != width || c.IncomeLog.Length != width * so.InfluenceWindowDays) ||
+            state.JournalBase.Length != SectorCount || state.Journal.Count > config.Finance.JournalDays || state.Journal.Any(d => d.SectorClosing.Length != SectorCount))
+            throw new ArgumentException("Colony save does not match the current config.");
+        world.CheckInvariants();
+        world.routes.Clear();
+        return world;
+    }
+
+    /// <summary>
+    /// Saves of version 2 had no social groups: they are formed from the saved population and jobs. Workers present at the
+    /// time of the save count as stable; the day's household income so far counts as labor income; history starts now.
+    /// </summary>
+    private void MigrateFrom2()
+    {
+        State.StateIncomeLog = new long[Config.Society.InfluenceWindowDays];
+        foreach (var city in State.Cities)
+        {
+            InitSociety(city);
+            AllocateLabor(city);
+            city.StableWorkers += Recent(city);
+            Array.Clear(city.RecentByDay);
+            Attribute(city, IncomeSource.Labor, city.IncomeToday);
+        }
+        State.HiredToday = 0;
+        State.SchemaVersion = 3;
+        Log("Сохранение старой версии: группы населения сформированы заново, история общества начинается с этого дня.");
+    }
+}

@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 4,
+  "units": "Цены товаров — милликредиты за кг; зарплата — милликредиты за час на работника; стоимость строительства, касса, капитал — кредиты (1 кредит = 1000 милликредитов); перевозка — милликредиты за тонно-километр; массы — кг; запасы участков — тонны; размеры бассейнов и участков — км; нормы потребления — граммы на человека в сутки.",
+  "seed": 20261215,
+  "planetRadiusKm": 1500,
+  "goods": [
+    {"id": "coal", "name": "Уголь", "kind": "resource", "basePrice": 20, "galacticPrice": 60},
+    {"id": "iron", "name": "Железная руда", "kind": "resource", "basePrice": 25, "galacticPrice": 75},
+    {"id": "oil", "name": "Нефть", "kind": "resource", "basePrice": 60, "galacticPrice": 150},
+    {"id": "copper", "name": "Медь", "kind": "resource", "basePrice": 130, "galacticPrice": 330},
+    {"id": "gold", "name": "Золото", "kind": "resource", "basePrice": 6000, "galacticPrice": 15000},
+    {"id": "tungsten", "name": "Вольфрам", "kind": "resource", "basePrice": 1200, "galacticPrice": 3000},
+    {"id": "food", "name": "Продовольствие", "kind": "food", "basePrice": 40, "galacticPrice": null},
+    {"id": "steel", "name": "Сталь", "kind": "processed", "basePrice": 120, "galacticPrice": null},
+    {"id": "fuel", "name": "Топливо", "kind": "processed", "basePrice": 140, "galacticPrice": null},
+    {"id": "goods", "name": "Товары", "kind": "processed", "basePrice": 400, "galacticPrice": null},
+    {"id": "luxury", "name": "Предметы роскоши", "kind": "processed", "basePrice": 2800, "galacticPrice": null}
+  ],
+  "basins": [
+    {"good": "coal", "group": "basic", "minCount": 3, "maxCount": 4, "edgeTonnesPerPlot": 30000, "centerTonnesPerPlot": 120000, "guaranteeCount": 1, "guaranteeMinKm": 5, "guaranteeMaxKm": 30, "othersMinKm": 150},
+    {"good": "iron", "group": "basic", "minCount": 3, "maxCount": 4, "edgeTonnesPerPlot": 25000, "centerTonnesPerPlot": 100000, "guaranteeCount": 1, "guaranteeMinKm": 5, "guaranteeMaxKm": 30, "othersMinKm": 150},
+    {"good": "oil", "group": "moderate", "minCount": 3, "maxCount": 4, "edgeTonnesPerPlot": 15000, "centerTonnesPerPlot": 60000, "guaranteeCount": 1, "guaranteeMinKm": 250, "guaranteeMaxKm": 450, "othersMinKm": 250},
+    {"good": "copper", "group": "moderate", "minCount": 3, "maxCount": 4, "edgeTonnesPerPlot": 5000, "centerTonnesPerPlot": 20000, "guaranteeCount": 1, "guaranteeMinKm": 250, "guaranteeMaxKm": 450, "othersMinKm": 250},
+    {"good": "gold", "group": "rare", "minCount": 1, "maxCount": 2, "edgeTonnesPerPlot": 100, "centerTonnesPerPlot": 400, "guaranteeCount": 0, "guaranteeMinKm": 0, "guaranteeMaxKm": 0, "othersMinKm": 200},
+    {"good": "tungsten", "group": "rare", "minCount": 1, "maxCount": 2, "edgeTonnesPerPlot": 500, "centerTonnesPerPlot": 2000, "guaranteeCount": 0, "guaranteeMinKm": 0, "guaranteeMaxKm": 0, "othersMinKm": 200}
+  ],
+  "land": {
+    "plotKm": 10, "minGapKm": 20, "landValueDays": 180, "upgradeCostPermille": 700, "startMineLevel": 2,
+    "sizes": [
+      {"name": "малый", "weight": 40, "minKm": 40, "maxKm": 70},
+      {"name": "средний", "weight": 38, "minKm": 70, "maxKm": 120},
+      {"name": "большой", "weight": 17, "minKm": 130, "maxKm": 200},
+      {"name": "очень большой", "weight": 5, "minKm": 250, "maxKm": 400}
+    ]
+  },
+  "enterprises": [
+    {"id": "farm", "name": "Ферма", "site": "nearCity", "resource": null, "workers": 400, "inputs": [], "outputs": [{"good": "food", "kg": 200}], "buildCost": 3000, "buildSteelKg": 3000, "buildHours": 48, "workingCapital": 2000, "privateAllowed": false, "maxLevel": 1},
+    {"id": "coal-mine", "name": "Угольная шахта", "site": "basin", "resource": "coal", "workers": 200, "inputs": [], "outputs": [{"good": "coal", "kg": 200}], "buildCost": 4000, "buildSteelKg": 4000, "buildHours": 72, "workingCapital": 2000, "privateAllowed": true, "maxLevel": 5},
+    {"id": "iron-mine", "name": "Железный рудник", "site": "basin", "resource": "iron", "workers": 200, "inputs": [], "outputs": [{"good": "iron", "kg": 150}], "buildCost": 4000, "buildSteelKg": 4000, "buildHours": 72, "workingCapital": 2000, "privateAllowed": true, "maxLevel": 5},
+    {"id": "oil-well", "name": "Нефтяная скважина", "site": "basin", "resource": "oil", "workers": 200, "inputs": [], "outputs": [{"good": "oil", "kg": 100}], "buildCost": 5000, "buildSteelKg": 5000, "buildHours": 96, "workingCapital": 2000, "privateAllowed": true, "maxLevel": 5},
+    {"id": "copper-mine", "name": "Медный рудник", "site": "basin", "resource": "copper", "workers": 200, "inputs": [], "outputs": [{"good": "copper", "kg": 30}], "buildCost": 5000, "buildSteelKg": 5000, "buildHours": 96, "workingCapital": 2000, "privateAllowed": true, "maxLevel": 5},
+    {"id": "gold-mine", "name": "Золотой прииск", "site": "basin", "resource": "gold", "workers": 200, "inputs": [], "outputs": [{"good": "gold", "kg": 1}], "buildCost": 6000, "buildSteelKg": 4000, "buildHours": 96, "workingCapital": 2000, "privateAllowed": true, "maxLevel": 5},
+    {"id": "tungsten-mine", "name": "Вольфрамовый рудник", "site": "basin", "resource": "tungsten", "workers": 200, "inputs": [], "outputs": [{"good": "tungsten", "kg": 4}], "buildCost": 6000, "buildSteelKg": 4000, "buildHours": 96, "workingCapital": 2000, "privateAllowed": true, "maxLevel": 5},
+    {"id": "steel-mill", "name": "Сталелитейный завод", "site": "nearCity", "resource": null, "workers": 600, "inputs": [{"good": "iron", "kg": 300}, {"good": "coal", "kg": 150}], "outputs": [{"good": "steel", "kg": 200}], "buildCost": 12000, "buildSteelKg": 15000, "buildHours": 120, "workingCapital": 5000, "privateAllowed": false, "maxLevel": 1},
+    {"id": "refinery", "name": "Нефтеперерабатывающий завод", "site": "nearCity", "resource": null, "workers": 300, "inputs": [{"good": "oil", "kg": 150}], "outputs": [{"good": "fuel", "kg": 120}], "buildCost": 10000, "buildSteelKg": 10000, "buildHours": 96, "workingCapital": 5000, "privateAllowed": false, "maxLevel": 1},
+    {"id": "goods-factory", "name": "Фабрика товаров", "site": "nearCity", "resource": null, "workers": 600, "inputs": [{"good": "steel", "kg": 40}, {"good": "copper", "kg": 20}], "outputs": [{"good": "goods", "kg": 50}], "buildCost": 10000, "buildSteelKg": 10000, "buildHours": 96, "workingCapital": 5000, "privateAllowed": false, "maxLevel": 1},
+    {"id": "luxury-workshop", "name": "Мастерская роскоши", "site": "nearCity", "resource": null, "workers": 300, "inputs": [{"good": "copper", "kg": 5}, {"good": "gold", "kg": 1}], "outputs": [{"good": "luxury", "kg": 5}], "buildCost": 8000, "buildSteelKg": 5000, "buildHours": 96, "workingCapital": 5000, "privateAllowed": false, "maxLevel": 1}
+  ],
+  "needs": [
+    {"good": "food", "basic": true, "gramsPerCapitaDay": [1500, 1600, 1700], "comfortPermille": 0},
+    {"good": "coal", "basic": true, "gramsPerCapitaDay": [2500, 3000, 3000], "comfortPermille": 0},
+    {"good": "steel", "basic": true, "gramsPerCapitaDay": [80, 120, 150], "comfortPermille": 0},
+    {"good": "fuel", "basic": false, "gramsPerCapitaDay": [100, 300, 500], "comfortPermille": 0},
+    {"good": "goods", "basic": false, "gramsPerCapitaDay": [0, 200, 400], "comfortPermille": 600},
+    {"good": "luxury", "basic": false, "gramsPerCapitaDay": [0, 0, 20], "comfortPermille": 400}
+  ],
+  "tiers": [
+    {"name": "Колония", "minPopulation": 0, "minWellbeingPermille": 0},
+    {"name": "Посёлок", "minPopulation": 5000, "minWellbeingPermille": 850},
+    {"name": "Город", "minPopulation": 20000, "minWellbeingPermille": 900}
+  ],
+  "city": {
+    "foundCost": 20000, "foundSteelKg": 20000, "foundBuildHours": 120,
+    "colonists": 800, "colonistCash": 20, "colonistStock": [{"good": "food", "kg": 4000}, {"good": "coal", "kg": 6000}],
+    "minDistanceKm": 60, "commuteKm": 60, "laborSharePermille": 600,
+    "maxGrowthBpPerDay": 50, "maxDeclineBpPerDay": 80, "growthThresholdPermille": 800
+  },
+  "transport": {
+    "offroadPerTonneKm": 300, "roadPerTonneKm": 30, "offroadKmh": 15, "roadKmh": 60,
+    "roadCapacityKgPerHour": 50000, "roadCostPerKm": 50, "roadSteelKgPerKm": 30, "roadBuildHoursPer100Km": 48,
+    "snapKm": 5, "maxRoadKm": 2000
+  },
+  "market": {
+    "priceStepPermille": 100, "targetStockHours": 24, "idleStockHours": 96, "maxStockHours": 168, "galacticUrgencyHours": 12, "floorPermilleOfCost": 1000,
+    "ceilingMultipleOfBase": 10, "inputStockHours": 48, "householdBufferHours": 48,
+    "wageStepPermille": 30, "minWagePerHour": 8, "startWagePerHour": 15
+  },
+  "fiscal": {"profitTaxPermille": 200, "incomeTaxPermille": 100, "publicSpendingPermille": 700, "reserveDays": 5, "ownerConsumptionPermille": 500},
+  "investors": {"startCapital": 60000, "maxPaybackDays": 365},
+  "society": {
+    "capitalLeaders": 20, "cityLeaders": 5, "stateEnterpriseDirectors": 2, "leaderWageMultiple": 3,
+    "ownersPerPrivateLevel": 10, "stableAfterDays": 30, "influenceWindowDays": 30,
+    "influenceWeights": {"income": 1, "property": 1, "administration": 1}, "historyDays": 360
+  },
+  "finance": {"journalDays": 30},
+  "galactic": {"deliveryHours": 120},
+  "start": {
+    "name": "Первая колония", "latitudeDeg": 27.5, "longitudeDeg": 23.0, "population": 3000, "householdCash": 20000, "treasury": 150000,
+    "stock": [{"good": "food", "kg": 9000}, {"good": "coal", "kg": 15000}, {"good": "steel", "kg": 2000}, {"good": "fuel", "kg": 600}, {"good": "goods", "kg": 300}],
+    "enterprises": ["farm", "coal-mine", "iron-mine", "steel-mill"]
+  },
+  "speeds": [0, 1, 4, 16, 64]
+}

@@ -1,0 +1,175 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Ultfront.Simulation.Colony;
+
+public enum GoodKind { Resource, Food, Processed }
+public enum EnterpriseSite { Basin, NearCity }
+public enum ResourceGroup { Basic, Moderate, Rare }
+
+public sealed record GoodDefinition(string Id, string Name, GoodKind Kind, long BasePrice, long? GalacticPrice);
+/// <summary>How many basins of a resource a planet has and how rich their plots are (tonnes per plot, edge to centre).
+/// The first GuaranteeCount basins come within GuaranteeMinKm..GuaranteeMaxKm of the first colony (nearest plot);
+/// all others keep their nearest plot at least OthersMinKm away from it.</summary>
+public sealed record BasinRule(string Good, ResourceGroup Group, int MinCount, int MaxCount, long EdgeTonnesPerPlot, long CenterTonnesPerPlot,
+    int GuaranteeCount, double GuaranteeMinKm, double GuaranteeMaxKm, double OthersMinKm);
+/// <summary>A basin size band: diameter in km drawn uniformly within the band, the band drawn by weight. The names are flavour only.</summary>
+public sealed record BasinSize(string Name, int Weight, double MinKm, double MaxKm);
+/// <summary>Land: plot grid step, spacing of basins, how investors value a plot and what a mine expansion costs.</summary>
+public sealed record LandRules(double PlotKm, double MinGapKm, BasinSize[] Sizes, int LandValueDays, int UpgradeCostPermille, int StartMineLevel);
+public sealed record Flow(string Good, long Kg);
+public sealed record EnterpriseType(string Id, string Name, EnterpriseSite Site, string? Resource, long Workers,
+    Flow[] Inputs, Flow[] Outputs, long BuildCost, long BuildSteelKg, int BuildHours, long WorkingCapital, bool PrivateAllowed, int MaxLevel);
+public sealed record NeedDefinition(string Good, bool Basic, long[] GramsPerCapitaDay, int ComfortPermille);
+public sealed record TierDefinition(string Name, long MinPopulation, int MinWellbeingPermille);
+public sealed record CityRules(long FoundCost, long FoundSteelKg, int FoundBuildHours, long Colonists, long ColonistCash,
+    Flow[] ColonistStock, double MinDistanceKm, double CommuteKm, int LaborSharePermille, int MaxGrowthBpPerDay,
+    int MaxDeclineBpPerDay, int GrowthThresholdPermille);
+public sealed record TransportRules(long OffroadPerTonneKm, long RoadPerTonneKm, double OffroadKmh, double RoadKmh,
+    long RoadCapacityKgPerHour, long RoadCostPerKm, long RoadSteelKgPerKm, int RoadBuildHoursPer100Km, double SnapKm, double MaxRoadKm);
+public sealed record MarketRules(int PriceStepPermille, int TargetStockHours, int IdleStockHours, int MaxStockHours, int GalacticUrgencyHours, int FloorPermilleOfCost,
+    int CeilingMultipleOfBase, int InputStockHours, int HouseholdBufferHours, int WageStepPermille, long MinWagePerHour, long StartWagePerHour);
+public sealed record FiscalRules(int ProfitTaxPermille, int IncomeTaxPermille, int PublicSpendingPermille, int ReserveDays, int OwnerConsumptionPermille);
+public sealed record InvestorRules(long StartCapital, int MaxPaybackDays);
+/// <summary>How much each influence channel weighs in the overall influence share (relative weights, see docs/rules/society.md).</summary>
+public sealed record InfluenceWeights(int Income, int Property, int Administration);
+/// <summary>Social groups: the size of the state leadership and of private owners, how long a job takes to become stable,
+/// the window of the influence channels and how long daily history is kept in full.</summary>
+public sealed record SocietyRules(long CapitalLeaders, long CityLeaders, long StateEnterpriseDirectors, int LeaderWageMultiple,
+    long OwnersPerPrivateLevel, int StableAfterDays, int InfluenceWindowDays, InfluenceWeights InfluenceWeights, int HistoryDays);
+/// <summary>Money journal: how many closed days are kept with every account, reason and good.</summary>
+public sealed record FinanceRules(int JournalDays);
+public sealed record GalacticRules(int DeliveryHours);
+public sealed record StartRules(string Name, double LatitudeDeg, double LongitudeDeg, long Population, long HouseholdCash,
+    long Treasury, Flow[] Stock, string[] Enterprises);
+
+/// <summary>
+/// Tunable data of the colony economy (config/colony.json). Units: goods prices in milli-credits per kg,
+/// wages in milli-credits per worker-hour, construction costs and cash in credits, masses in kg,
+/// consumption norms in grams per person per day. Internally masses are grams and money milli-credits.
+/// </summary>
+public sealed record ColonyConfig(int SchemaVersion, string Units, ulong Seed, double PlanetRadiusKm,
+    GoodDefinition[] Goods, BasinRule[] Basins, LandRules Land, EnterpriseType[] Enterprises,
+    NeedDefinition[] Needs, TierDefinition[] Tiers, CityRules City, TransportRules Transport, MarketRules Market,
+    FiscalRules Fiscal, InvestorRules Investors, SocietyRules Society, FinanceRules Finance, GalacticRules Galactic, StartRules Start, int[] Speeds)
+{
+    public const int CurrentSchemaVersion = 4;
+    public const long MilliPerCredit = 1000;
+    public const long GramsPerKg = 1000;
+
+    public static ColonyConfig Parse(string json)
+    {
+        var options = new JsonSerializerOptions
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+            RespectRequiredConstructorParameters = true,
+            RespectNullableAnnotations = true,
+            AllowDuplicateProperties = false,
+            AllowTrailingCommas = false,
+            MaxDepth = 16
+        };
+        options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false));
+        ColonyConfig? config;
+        try { config = JsonSerializer.Deserialize<ColonyConfig>(json, options); }
+        catch (JsonException e) { throw new ArgumentException("Invalid colony config: " + e.Message, e); }
+        if (config is null) throw new ArgumentException("Empty colony config.");
+        config.Validate();
+        return config;
+    }
+
+    public int GoodIndex(string id)
+    {
+        for (int i = 0; i < Goods.Length; i++) if (Goods[i].Id == id) return i;
+        throw new ArgumentException($"Unknown good '{id}'.");
+    }
+    public EnterpriseType EnterpriseTypeById(string id) =>
+        Enterprises.FirstOrDefault(e => e.Id == id) ?? throw new ArgumentException($"Unknown enterprise type '{id}'.");
+
+    public void Validate()
+    {
+        static void Require([DoesNotReturnIf(false)] bool condition, string message)
+        {
+            if (!condition) throw new ArgumentException("Invalid colony config: " + message);
+        }
+        Require(SchemaVersion == CurrentSchemaVersion, $"schemaVersion must be {CurrentSchemaVersion}.");
+        Require(PlanetRadiusKm is >= 100 and <= 100_000, "planetRadiusKm must be within 100..100000.");
+        Require(Goods is { Length: > 0 } && Goods.Select(g => g.Id).Distinct().Count() == Goods.Length, "goods must be unique.");
+        foreach (var g in Goods)
+            Require(!string.IsNullOrWhiteSpace(g.Id) && !string.IsNullOrWhiteSpace(g.Name) && g.BasePrice > 0 &&
+                (g.GalacticPrice is null || g.GalacticPrice >= g.BasePrice), $"good {g.Id}: positive base price, galactic price >= base.");
+        var goods = Goods.Select(g => g.Id).ToHashSet();
+        Require(Basins.Select(d => d.Good).Distinct().Count() == Basins.Length, "one basin rule per good.");
+        foreach (var d in Basins)
+            Require(goods.Contains(d.Good) && d.MinCount >= 1 && d.MaxCount >= d.MinCount && d.MaxCount <= 50 &&
+                d.EdgeTonnesPerPlot > 0 && d.CenterTonnesPerPlot >= d.EdgeTonnesPerPlot && d.CenterTonnesPerPlot <= 10_000_000 &&
+                d.GuaranteeCount >= 0 && d.GuaranteeCount <= d.MinCount && d.OthersMinKm >= 0 &&
+                (d.GuaranteeCount == 0 ? d.GuaranteeMinKm == 0 && d.GuaranteeMaxKm == 0 : d.GuaranteeMinKm >= 0 && d.GuaranteeMaxKm > d.GuaranteeMinKm),
+                $"basin rule {d.Good} is inconsistent.");
+        var l = Land;
+        Require(l.PlotKm is >= 1 and <= 200 && l.MinGapKm >= 0 && l.Sizes is { Length: > 0 } && l.LandValueDays > 0 &&
+            l.UpgradeCostPermille is >= 0 and <= 10_000 && l.StartMineLevel >= 1, "land rules are out of range.");
+        foreach (var size in l.Sizes)
+            Require(!string.IsNullOrWhiteSpace(size.Name) && size.Weight > 0 && size.MinKm >= 3 * l.PlotKm && size.MaxKm >= size.MinKm &&
+                size.MaxKm <= PlanetRadiusKm, $"basin size {size.Name}: positive weight, at least three plots across, smaller than the planet.");
+        Require(Enterprises.Select(e => e.Id).Distinct().Count() == Enterprises.Length, "enterprise ids must be unique.");
+        foreach (var e in Enterprises)
+        {
+            Require(!string.IsNullOrWhiteSpace(e.Name) && e.Workers > 0 && e.Outputs.Length > 0 && e.BuildCost >= 0 &&
+                e.BuildSteelKg >= 0 && e.BuildHours > 0 && e.WorkingCapital >= 0, $"enterprise {e.Id} needs workers, outputs and costs.");
+            Require(e.Inputs.Concat(e.Outputs).All(f => goods.Contains(f.Good) && f.Kg > 0), $"enterprise {e.Id} uses unknown goods.");
+            Require(e.Site == EnterpriseSite.Basin ? e.Resource is not null && Basins.Any(d => d.Good == e.Resource) &&
+                e.Inputs.Length == 0 && e.Outputs.Length == 1 && e.Outputs[0].Good == e.Resource : e.Resource is null && !e.PrivateAllowed,
+                $"enterprise {e.Id}: a basin site mines its resource only; private construction is limited to mining.");
+            Require(e.Site == EnterpriseSite.Basin ? e.MaxLevel is >= 1 and <= 20 && e.MaxLevel >= l.StartMineLevel : e.MaxLevel == 1,
+                $"enterprise {e.Id}: mines have 1..20 levels (at least the start level), other enterprises one.");
+        }
+        Require(Tiers is { Length: > 0 } && Tiers[0].MinPopulation == 0, "the first tier starts at population 0.");
+        for (int i = 1; i < Tiers.Length; i++)
+            Require(Tiers[i].MinPopulation > Tiers[i - 1].MinPopulation && Tiers[i].MinWellbeingPermille is > 0 and <= 1000,
+                "tiers need growing population thresholds and wellbeing within 1..1000.");
+        Require(Needs.Select(n => n.Good).Distinct().Count() == Needs.Length && Needs.Any(n => n.Basic), "needs are unique, at least one basic.");
+        foreach (var n in Needs)
+            Require(goods.Contains(n.Good) && n.GramsPerCapitaDay.Length == Tiers.Length && n.GramsPerCapitaDay.All(x => x is >= 0 and <= 100_000) &&
+                n.ComfortPermille is >= 0 and <= 1000, $"need {n.Good}: one norm per tier, comfort share 0..1000.");
+        Require(Needs.Sum(n => n.ComfortPermille) <= 1000, "comfort shares sum to at most 1000.");
+        Require(goods.Contains("steel"), "steel is the construction material.");
+        var c = City;
+        Require(c.FoundCost >= 0 && c.FoundSteelKg >= 0 && c.FoundBuildHours > 0 && c.Colonists > 0 && c.ColonistCash >= 0 &&
+            c.ColonistStock.All(f => goods.Contains(f.Good) && f.Kg > 0) && c.MinDistanceKm > 0 && c.CommuteKm > 0 &&
+            c.LaborSharePermille is > 0 and <= 1000 && c.MaxGrowthBpPerDay is >= 0 and <= 1000 && c.MaxDeclineBpPerDay is >= 0 and <= 1000 &&
+            c.GrowthThresholdPermille is > 0 and < 1000, "city rules are out of range.");
+        var t = Transport;
+        Require(t.OffroadPerTonneKm > 0 && t.RoadPerTonneKm > 0 && t.RoadPerTonneKm <= t.OffroadPerTonneKm && t.OffroadKmh > 0 &&
+            t.RoadKmh >= t.OffroadKmh && t.RoadCapacityKgPerHour > 0 && t.RoadCostPerKm >= 0 && t.RoadSteelKgPerKm >= 0 &&
+            t.RoadBuildHoursPer100Km > 0 && t.SnapKm > 0 && t.MaxRoadKm > 1, "transport rules: roads must be cheaper and faster than off-road.");
+        var m = Market;
+        Require(m.PriceStepPermille is > 0 and <= 500 && m.TargetStockHours > 0 && m.IdleStockHours > m.TargetStockHours && m.MaxStockHours >= m.IdleStockHours && m.GalacticUrgencyHours > 0 &&
+            m.FloorPermilleOfCost is > 0 and <= 2000 && m.CeilingMultipleOfBase >= 1 && m.InputStockHours > 0 && m.HouseholdBufferHours >= 0 &&
+            m.WageStepPermille is > 0 and <= 500 && m.MinWagePerHour > 0 && m.StartWagePerHour >= m.MinWagePerHour, "market rules are out of range.");
+        var f = Fiscal;
+        Require(f.ProfitTaxPermille is >= 0 and <= 1000 && f.IncomeTaxPermille is >= 0 and <= 1000 && f.PublicSpendingPermille is >= 0 and <= 1000 &&
+            f.ReserveDays > 0 && f.OwnerConsumptionPermille is >= 0 and <= 1000, "fiscal rules are out of range.");
+        var so = Society;
+        Require(so.CapitalLeaders >= 1 && so.CityLeaders >= 1 && so.StateEnterpriseDirectors >= 0 && so.LeaderWageMultiple is >= 1 and <= 20 &&
+            so.OwnersPerPrivateLevel >= 1 && so.StableAfterDays is >= 1 and <= 365 && so.InfluenceWindowDays is >= 1 and <= 365 &&
+            so.InfluenceWeights.Income >= 0 && so.InfluenceWeights.Property >= 0 && so.InfluenceWeights.Administration >= 0 &&
+            so.InfluenceWeights.Income + so.InfluenceWeights.Property + so.InfluenceWeights.Administration > 0 && so.HistoryDays is >= 30 and <= 3650,
+            "society rules are out of range.");
+        Require(Finance.JournalDays is >= 1 and <= 365, "finance rules are out of range.");
+        Require(Investors.StartCapital >= 0 && Investors.MaxPaybackDays > 0 && Galactic.DeliveryHours >= 0, "investor and galactic rules are out of range.");
+        var s = Start;
+        Require(!string.IsNullOrWhiteSpace(s.Name) && s.LatitudeDeg is >= -90 and <= 90 && s.LongitudeDeg is >= -180 and <= 180 &&
+            s.Population > 0 && s.HouseholdCash >= 0 && s.Treasury >= 0 && s.Stock.All(x => goods.Contains(x.Good) && x.Kg > 0) &&
+            s.Enterprises.All(id => Enterprises.Any(e => e.Id == id)), "start rules reference unknown goods or enterprises.");
+        foreach (var id in s.Enterprises.Select(EnterpriseTypeById).Where(e => e.Site == EnterpriseSite.Basin).Select(e => e.Resource))
+            Require(Basins.Single(d => d.Good == id).GuaranteeCount > 0 && Basins.Single(d => d.Good == id).GuaranteeMaxKm <= City.CommuteKm,
+                $"a starting {id} mine needs a guaranteed basin within commute distance.");
+        Require(Speeds is { Length: > 1 } && Speeds[0] == 0 && Speeds.Zip(Speeds.Skip(1)).All(p => p.Second > p.First) && Speeds[^1] <= 1000,
+            "speeds start with 0 (pause) and grow.");
+    }
+}
