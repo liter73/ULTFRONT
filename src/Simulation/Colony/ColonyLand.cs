@@ -7,11 +7,11 @@ using Ultfront.Simulation.Core;
 namespace Ultfront.Simulation.Colony;
 
 /// <summary>
-/// Invisible plot grid over the sphere: a cube projected onto the planet (equal-angle), each face split into
+/// Spatial index and terrain mesh over the sphere: a cube projected onto the planet (equal-angle), each face split into
 /// Size × Size cells of roughly the configured plot size. A cell id is (face · Size + row) · Size + column.
-/// Pure geometry: the same grid is used by the simulation and, for drawing, by the client.
+/// Resource ownership uses ParcelAt, never the mesh cell.
 /// </summary>
-public sealed class PlanetGrid
+public sealed partial class PlanetGrid
 {
     private static readonly (Dir N, Dir U, Dir V)[] Faces =
     [
@@ -147,7 +147,7 @@ public static class BasinGenerator
                     var candidate = new List<int>();
                     double cosLimit = Math.Cos(Math.Min(Math.PI, r * 1.3 / radius));
                     for (int cell = 0; cell < centers.Length; cell++)
-                        if (centers[cell].Dot(center) >= cosLimit && !taken.Contains(cell) && Inside(shape, centers[cell], radius) && !world.Terrain.At(centers[cell]).Water) candidate.Add(cell);
+                        if (centers[cell].Dot(center) >= cosLimit && !taken.Contains(cell) && Inside(shape, centers[cell], radius) && !world.Terrain.At(centers[cell]).Water && !world.Terrain.At(grid.Survey(cell)).Water) candidate.Add(cell);
                     if (candidate.Count < MinPlots) continue;
                     double nearest = candidate.Min(c => centers[c].AngleTo(start)) * radius;
                     if (guaranteed ? nearest < rule.GuaranteeMinKm || nearest > rule.GuaranteeMaxKm : nearest < rule.OthersMinKm) continue;
@@ -261,7 +261,7 @@ public sealed partial class ColonyWorld
     }
 
     public PlotRef? PlotAt(int cell) => plots.TryGetValue(cell, out var plot) ? plot : null;
-    public PlotRef? PlotAt(Dir at) => PlotAt(Grid.CellOf(at.Normalized()));
+    public PlotRef? PlotAt(Dir at) => PlotAt(Grid.ParcelAt(at.Normalized()));
     public IEnumerable<PlotRef> Plots => plots.Values;
     private long Reserve(int cell) => plots[cell].Basin.RemainingGrams[plots[cell].Index];
     private bool Occupied(int cell) => State.Enterprises.Any(e => e.Cell == cell) || State.Projects.Any(p => p.Cell == cell && p.Kind == ProjectKind.Enterprise);
@@ -303,15 +303,15 @@ public sealed partial class ColonyWorld
     {
         if (PlotAt(cell) is not { } plot) return new(0, "Это не участок бассейна.");
         if (plot.Owner != Owner.State) return new(0, "Участок уже принадлежит частному капиталу.");
-        if (Foreign(Grid.Center(cell)) || Terrain.At(Grid.Center(cell)).Water || SiteTaken(Grid.Center(cell))) return new(0, "Участок недоступен.");
+        if (Foreign(Grid.Survey(cell)) || Terrain.At(Grid.Survey(cell)).Water || SiteTaken(Grid.Survey(cell))) return new(0, "Участок недоступен.");
         if (Occupied(cell)) return new(0, "На участке есть предприятие или стройка — продаётся только пустая земля.");
         var type = MineFor(plot.Basin.Good);
         if (type is null || !type.PrivateAllowed) return new(0, "Частникам этот ресурс добывать нельзя.");
         long reserve = Reserve(cell);
         if (reserve == 0) return new(0, "Запас участка исчерпан.");
-        if (CommuteCity(Grid.Center(cell)) is not { } city)
+        if (CommuteCity(Grid.Survey(cell)) is not { } city)
             return new(0, $"Нет города ближе {Config.City.CommuteKm:0} км: частникам негде взять рабочих.");
-        double profit = LevelProfitPerDay(type, Grid.Center(cell), city);
+        double profit = LevelProfitPerDay(type, Grid.Survey(cell), city);
         if (profit <= 0) return new(0, "Добыча здесь сейчас убыточна — частники не покупают.");
         double days = Math.Min(Config.Land.LandValueDays, reserve / (double)Kg(type.Outputs[0].Kg * HoursPerDay));
         long outlay = MineOutlay(type);
@@ -378,7 +378,7 @@ public sealed partial class ColonyWorld
         {
             if (plot.Owner != Owner.Private || Occupied(plot.Cell) || plot.Basin.RemainingGrams[plot.Index] == 0) continue;
             var type = MineFor(plot.Basin.Good);
-            Dir at = Grid.Center(plot.Cell);
+            Dir at = Grid.Survey(plot.Cell);
             if (type is null || CommuteCity(at) is not { } city || Unemployed(city) < type.Workers / 2) continue;
             long cost = MineOutlay(type);
             double profit = LevelProfitPerDay(type, at, city);

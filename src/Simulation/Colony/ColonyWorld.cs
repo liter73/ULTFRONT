@@ -87,7 +87,7 @@ public sealed partial class ColonyWorld
                 int good = config.GoodIndex(type.Resource!);
                 var plot = world.Plots.Where(p => p.Basin.Good == good && !world.Occupied(p.Cell))
                     .OrderBy(p => world.Grid.Center(p.Cell).AngleTo(capitalAt)).ThenBy(p => p.Cell).First();
-                cell = plot.Cell; at = world.Grid.Center(plot.Cell);
+                cell = plot.Cell; at = world.Grid.Survey(plot.Cell);
             }
             else at = capitalAt.Offset(ring++ * 2.1 + 0.6, 16 / config.PlanetRadiusKm);
             var e = world.AddEnterprise(type, Owner.State, capital.Id, at, cell);
@@ -199,7 +199,7 @@ public sealed partial class ColonyWorld
             if (Occupied(p.Cell)) return CommandResult.Fail("На участке уже есть предприятие или стройка.");
             if (p.Basin.RemainingGrams[p.Index] == 0) return CommandResult.Fail("Запас участка исчерпан.");
             cell = p.Cell;
-            at = Grid.Center(p.Cell);
+
         }
         if (Foreign(at) || Terrain.At(at).Water || (typeId == "farm" && !Terrain.At(at).Arable))
             return CommandResult.Fail("На этой территории строить нельзя.");

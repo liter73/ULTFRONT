@@ -173,18 +173,17 @@ public sealed class ColonyModels
             lines.Begin(Mesh.PrimitiveType.Lines);
             foreach (int cell in b.Cells)
             {
-                var (_, i, j) = grid.Decompose(cell);
-                Color shade = (i + j) % 2 == 0 ? color.Lightened(0.12f) : color;
-                shade.A = 0.5f;
-                var corners = grid.Corners(cell).Select(c => _globe.Position(c,BasinLift)).ToArray();
-                Quad(tool, corners, shade);
-                var neighbors = grid.Neighbors(cell);
-                for (int k = 0; k < 4; k++)
+                var corners = grid.ParcelOutline(cell);
+                FillParcel(tool,grid.Survey(cell),corners,color with { A=.44f },BasinLift);
+                for(int k=0;k<corners.Length;k++)
                 {
-                    if (members.Contains(neighbors[k])) continue;
-                    lines.SetColor(color.Darkened(0.35f));
-                    lines.AddVertex(corners[k] * 1.00002f);
-                    lines.AddVertex(corners[(k + 1) % 4] * 1.00002f);
+                    var a=corners[k];
+                    var end=corners[(k+1)%corners.Length];
+                    var outside=Geography.Between(grid.Survey(cell),Geography.Between(a,end,.5),1.01);
+                    if(members.Contains(grid.ParcelAt(outside))) continue;
+                    lines.SetColor(color.Lightened(.17f));
+                    lines.AddVertex(_globe.Position(a,.065f));
+                    lines.AddVertex(_globe.Position(end,.065f));
                 }
             }
             _basins.AddChild(new MeshInstance3D { Name = "Basin" + b.Id, Mesh = tool.Commit(), MaterialOverride = patch, Layers = 4, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off });
@@ -192,13 +191,19 @@ public sealed class ColonyModels
         }
     }
 
-    private static void Quad(SurfaceTool tool, Vector3[] c, Color color)
+    private void FillParcel(SurfaceTool tool, Dir center, Dir[] corners, Color color, float lift)
     {
-        foreach (int k in new[] { 0, 1, 2, 0, 2, 3 })
+        void Vertex(Dir at)
         {
             tool.SetColor(color);
-            tool.SetNormal(c[k].Normalized());
-            tool.AddVertex(c[k]);
+            tool.SetNormal(ColonyView.ToGodot(at));
+            tool.AddVertex(_globe.Position(at,lift+.035f));
+        }
+        for(int i=0;i<corners.Length;i++)
+        {
+            Vertex(center);
+            Vertex(corners[i]);
+            Vertex(corners[(i+1)%corners.Length]);
         }
     }
 
@@ -211,7 +216,7 @@ public sealed class ColonyModels
         var tool = new SurfaceTool();
         tool.Begin(Mesh.PrimitiveType.Triangles);
         Color color = OwnerColor(Owner.Private) with { A = 0.6f };
-        foreach (var p in owned) Quad(tool, grid.Corners(p.Cell).Select(c => _globe.Position(c,PlotLift)).ToArray(), color);
+        foreach (var p in owned) FillParcel(tool,grid.Survey(p.Cell),grid.ParcelOutline(p.Cell),color,PlotLift);
         var material = new StandardMaterial3D
         {
             VertexColorUseAsAlbedo = true, Transparency = BaseMaterial3D.TransparencyEnum.Alpha, CullMode = BaseMaterial3D.CullModeEnum.Disabled, Roughness = 1

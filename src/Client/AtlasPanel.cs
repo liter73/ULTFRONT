@@ -129,7 +129,7 @@ public partial class ColonyView
 
     private void Inspect(int cell)
     {
-        var p=_grid!.Center(cell);
+        var p=_clickedSite ?? _grid!.Center(cell);
         var s=Latest.World;
         var land=s.Atlas.Terrain.At(p);
         var area=Atlas.DistrictAt(s.Atlas.Districts,p,s.PlanetRadiusKm);

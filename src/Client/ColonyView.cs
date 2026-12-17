@@ -51,6 +51,8 @@ public partial class ColonyView : Control
     private Button _financeYesterday = null!, _financeWindow = null!;
     private int _financeSector;
     private Label _societyDetail = null!, _societyNote = null!;
+    private Dir? _clickedSite;
+    private Dir[] _outline = [];
     private PlanetGrid? _grid;
     private BasinView[]? _indexedBasins;
     private readonly Dictionary<int, BasinView> _cellBasin = new();
@@ -478,7 +480,10 @@ public partial class ColonyView : Control
             case ColonyPick.Terrain: Inspect((int)id); break;
             case ColonyPick.City: BuildCityTabs(id); break;
             case ColonyPick.Enterprise: BuildEnterpriseTabs(id); break;
-            case ColonyPick.Plot: BuildPlotTabs((int)id); break;
+            case ColonyPick.Plot:
+                _outline = _grid!.ParcelOutline((int)id);
+                BuildPlotTabs((int)id);
+                break;
             case ColonyPick.Project: BuildProjectTabs(id); break;
             case ColonyPick.Road: BuildRoadTabs(id); break;
         }
@@ -599,11 +604,12 @@ public partial class ColonyView : Control
 
     private void BuildPlotTabs(int cell)
     {
+        Dir site = _clickedSite is Dir click && _grid!.ParcelAt(click)==cell ? click : _grid!.Survey(cell);
         Title(s => s.Plot(cell) is { } p ? $"Участок: {s.Goods[p.Good].Name}" : null);
         var column = Tab("Обзор", s =>
         {
             if (s.Plot(cell) is not { } p || s.Basins.FirstOrDefault(b => b.Id == p.BasinId) is not { } basin) return null;
-            Dir at = _grid!.Center(cell);
+            Dir at = site;
             var city = s.Cities.OrderBy(c => c.Position.AngleTo(at)).First();
             double km = city.Position.AngleTo(at) * s.PlanetRadiusKm;
             string group = s.Goods[p.Good].Group switch { ResourceGroup.Basic => "базовый", ResourceGroup.Moderate => "умеренный", _ => "редкий" };
@@ -621,7 +627,7 @@ public partial class ColonyView : Control
         if (Config.Enterprises.FirstOrDefault(t => t.Site == EnterpriseSite.Basin && t.Resource == good) is { } type)
         {
             var build = MakeButton($"Построить: {type.Name} — {N(type.BuildCost)} кр", () =>
-                Run(w => w.BuildEnterprise(type.Id, _grid!.Center(cell)), ok => { if (ok) Select(ColonyPick.Plot, cell); }),
+                Run(w => w.BuildEnterprise(type.Id, site), ok => { if (ok) Select(ColonyPick.Plot, cell); }),
                 $"{type.Workers} рабочих мест на уровень, до {type.MaxLevel} уровней.", wrap: true);
             var sell = MakeButton("", () => Run(w => w.SellPlot(cell), ok => { if (ok) Select(ColonyPick.Plot, cell); }),
                 "Частный капитал платит казне за землю и сам строит на ней шахту; государство получает налог на прибыль.", wrap: true);
@@ -632,7 +638,7 @@ public partial class ColonyView : Control
             _liveActions.Add(s =>
             {
                 if (s.Plot(cell) is not { } p) return;
-                bool free = Territory(s,_grid!.Center(cell)) == "государство" && p.Owner == SimOwner.State && p.EnterpriseId is null && p.ProjectId is null && p.RemainingTonnes > 0;
+                bool free = Territory(s,site) == "государство" && p.Owner == SimOwner.State && p.EnterpriseId is null && p.ProjectId is null && p.RemainingTonnes > 0;
                 build.Visible = free;
                 sell.Visible = free;
                 open.Visible = p.EnterpriseId is not null;
@@ -862,6 +868,7 @@ public partial class ColonyView : Control
             if (district!=null && !s.Atlas.Terrain.At(dir).Water)
             { Select(ColonyPick.Area,district.CityId); return true; }
         }
+        _clickedSite = _app.SurfaceAt(point) is { } location ? new Dir(location.X,location.Y,location.Z).Normalized() : null;
         var (kind, id) = PickAt(point, true);
         if (kind==ColonyPick.None && _app.SurfaceAt(point) is { } v)
         { Select(ColonyPick.Terrain,_grid!.CellOf(new Dir(v.X,v.Y,v.Z))); return true; }
@@ -919,7 +926,7 @@ public partial class ColonyView : Control
     }
 
     private PlotView? PlotAt(Dir at) =>
-        _grid is not null && _cellBasin.ContainsKey(_grid.CellOf(at)) ? Latest.World.Plot(_grid.CellOf(at)) : null;
+        _grid is not null && _grid.ParcelAt(at) is int parcel && _cellBasin.ContainsKey(parcel) ? Latest.World.Plot(parcel) : null;
 
     private List<Vector2?> Arc(Dir from, Dir to)
     {
@@ -1005,9 +1012,9 @@ public partial class ColonyView : Control
         }
         if (SelectedKind == ColonyPick.Plot && _grid is not null)
         {
-            var corners = _grid.Corners((int)SelectedId).Select(c => _app.ProjectVisible(_app.Globe.Position(c,.08f))).ToArray();
+            var corners = _outline.Select(c => _app.ProjectVisible(_app.Globe.Position(c,.08f))).ToArray();
             if (corners.All(c => c.HasValue))
-                for (int k = 0; k < 4; k++) DrawLine(corners[k]!.Value, corners[(k + 1) % 4]!.Value, new Color("ffe09a"), 2.5f, true);
+                for (int k = 0; k < corners.Length; k++) DrawLine(corners[k]!.Value, corners[(k + 1) % corners.Length]!.Value, new Color("ffe09a"), 2.5f, true);
         }
         foreach (var p in s.Projects)
         {

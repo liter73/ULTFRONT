@@ -65,6 +65,24 @@ public sealed class Globe
         Borders(s,politics);
     }
 
+    private static Color TerrainColor(TerrainSample s)
+    {
+        static float Blend(float value, float threshold, float width) =>
+            Mathf.SmoothStep(0, 1, (value-threshold+width)/(2*width));
+        static Color C(Biome b) => Colors[(int)b];
+        if (s.Zone == Biome.Ocean)
+            return C(Biome.Ocean).Lerp(new Color("3194a2"),Mathf.Exp(s.Elevation/530f));
+        if (s.Zone == Biome.Lake) return C(Biome.Lake);
+        float r=s.Moisture, t=s.Celsius, h=s.Elevation;
+        var dry=C(Biome.Steppe).Lerp(C(Biome.Desert),Blend(t,18,3)*(1-Blend(r,23,6)));
+        var wet=C(Biome.Forest).Lerp(C(Biome.Rainforest),Blend(t,23,3)*Blend(r,72,6));
+        var color=dry.Lerp(C(Biome.Meadow),Blend(r,40,7)).Lerp(wet,Blend(r,58,8));
+        color=C(Biome.Taiga).Lerp(color,Blend(t,8,3));
+        color=C(Biome.Tundra).Lerp(color,Blend(t,0,3));
+        color=C(Biome.Coast).Lerp(color,Blend(h,70,65)).Lerp(C(Biome.Alpine),Blend(h,2200,320));
+        return color.Lerp(C(Biome.Ice),Math.Max(1-Blend(t,-10,3),Blend(h,3700,320)));
+    }
+
     private void BuildSurface(Geography land)
     {
         int n = grid.Size;
@@ -91,11 +109,7 @@ public sealed class Globe
                 var sample = land.At(dir);
                 float rise = Math.Clamp(sample.Elevation*.00135f,0,5.25f);
                 v[k]=ColonyView.ToGodot(dir)*(radius+rise);
-                Color color=Colors[(int)sample.Zone];
-                if (sample.Zone==Biome.Ocean)
-                    color=color.Lerp(new Color("3194a2"),Mathf.Exp(sample.Elevation/530f));
-                else color=color.Lightened(Mathf.Clamp((sample.Moisture-42)*.0015f,0,.1f));
-                col[k]=color;
+                col[k]=TerrainColor(sample);
             }
             for (int j=0;j<=n;j++)
             for (int i=0;i<=n;i++)
@@ -106,6 +120,18 @@ public sealed class Globe
                 normal[k]=dx.Cross(dy).Normalized();
             }
         });
+        // Share lighting across duplicate vertices on the six face boundaries.
+        var edges = new Dictionary<Vector3,Vector3>();
+        for (int pass=0; pass<2; pass++)
+        for (int f=0; f<6; f++)
+        for (int j=0; j<=n; j++)
+        for (int i=0; i<=n; i+=(j==0 || j==n ? 1 : n))
+        {
+            int k=j*stride+i;
+            var key=faces[f][k];
+            if (pass==0) edges[key]=edges.GetValueOrDefault(key)+normals[f][k];
+            else normals[f][k]=edges[key].Normalized();
+        }
         var mat = new ShaderMaterial { Shader = GD.Load<Shader>("res://src/Client/Landscape.gdshader") };
         for(int f=0;f<6;f++)
             root.AddChild(new MeshInstance3D { Name="Continent"+f, Mesh=MeshOf(faces[f],colors[f],normals[f],indices), MaterialOverride=mat });
@@ -136,8 +162,9 @@ public sealed class Globe
         Examples.Clear();
         int n=grid.CellCount;
         int[] height=new int[n], flow=new int[n];
-        var centers=grid.Centers;
+        var centers=new Dir[n];
         Parallel.For(0,n,i=>{
+            centers[i]=grid.Survey(i);
             var sample=land.At(centers[i]);
             height[i]=sample.Water ? -10000 : sample.Elevation;
             flow[i]=sample.Moisture;
@@ -151,7 +178,20 @@ public sealed class Globe
         {
             if(height[i]<0) break;
             int dest=i;
-            foreach(int j in grid.Neighbors(i)) if(height[j]<height[dest]) dest=j;
+            double steepest=0;
+            var (face,x,y)=grid.Decompose(i);
+            for(int dy=-1;dy<=1;dy++)
+            for(int dx=-1;dx<=1;dx++)
+            {
+                if(dx==0 && dy==0) continue;
+                int u=x+dx, v=y+dy;
+                int j=u>=0 && v>=0 && u<grid.Size && v<grid.Size
+                    ? (face*grid.Size+v)*grid.Size+u
+                    : grid.CellOf(grid.Point(face,u+.5,v+.5));
+                if(height[j]>=height[i]) continue;
+                double slope=(height[i]-height[j])/Math.Sqrt(2-2*centers[i].Dot(centers[j]));
+                if(slope>steepest) { steepest=slope; dest=j; }
+            }
             if(dest==i) continue;
             flow[dest]+=flow[i];
             if(flow[i]<1150) continue;
@@ -219,49 +259,96 @@ public sealed class Globe
     {
         overlay?.QueueFree();
         var atlas=s.Atlas;
-        var owners=new Dictionary<int,long>();
-        void Claim(Dir center,double km,long owner)
-        {
-            int start=grid.CellOf(center);
-            var seen=new HashSet<int>{start};
-            var pending=new Queue<int>();
-            pending.Enqueue(start);
-            while(pending.TryDequeue(out int cell))
-            {
-                Dir p=grid.Center(cell);
-                if (p.AngleTo(center)*s.PlanetRadiusKm > km) continue;
-                foreach(int next in grid.Neighbors(cell)) if(seen.Add(next)) pending.Enqueue(next);
-                if (atlas.Terrain.At(p).Water) continue;
-                owners[cell]=owner<0 ? owner : Atlas.DistrictAt(atlas.Districts,p,s.PlanetRadiusKm)!.RegionId;
-            }
-        }
-        foreach(var d in atlas.Districts) Claim(d.Center,d.Radius,d.RegionId);
-        for(int i=0;i<atlas.Neighbors.Length;i++) Claim(atlas.Neighbors[i].Center,atlas.Neighbors[i].Radius,-1-i);
         var mesh = new SurfaceTool();
         mesh.Begin(Mesh.PrimitiveType.Triangles);
         int vertices=0;
-        void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Color color)
+        var sites = atlas.Districts.Select(d=>(d.Center,d.Radius,Owner:d.RegionId))
+            .Concat(atlas.Neighbors.Select((n,i)=>(n.Center,n.Radius,Owner:-1L-i))).ToArray();
+        long OwnerAt(Dir p)
+        {
+            if(atlas.Terrain.At(p).Water) return 0;
+            var district=Atlas.DistrictAt(atlas.Districts,p,s.PlanetRadiusKm);
+            if(district!=null) return district.RegionId;
+            for(int i=0;i<atlas.Neighbors.Length;i++)
+                if(atlas.Neighbors[i].Center.AngleTo(p)*s.PlanetRadiusKm<=atlas.Neighbors[i].Radius) return -1L-i;
+            return 0;
+        }
+        Dir Crossing(Dir a,Dir b,long owner)
+        {
+            for(int step=0;step<12;step++)
+            {
+                var mid=Geography.Between(a,b,.5);
+                if(OwnerAt(mid)==owner) a=mid; else b=mid;
+            }
+            return a;
+        }
+        void Triangle(Vector3 a,Vector3 b,Vector3 c,Color color)
         {
             mesh.SetColor(color);
-            mesh.AddVertex(a); mesh.AddVertex(b); mesh.AddVertex(c);
-            mesh.AddVertex(a); mesh.AddVertex(c); mesh.AddVertex(d);
-            vertices+=6;
+            mesh.AddVertex(a);
+            mesh.AddVertex(b);
+            mesh.AddVertex(c);
+            vertices+=3;
         }
-        foreach(var (cell,id) in owners)
+        void Patch(Dir a,Dir b,Dir c,int depth)
         {
-            var v=grid.Corners(cell).Select(p=>Position(p,.07f)).ToArray();
-            Color color = id>0 ? RegionColor(id) : id==-1 ? new Color("ff8866") : new Color("d799ff");
-            if(politics) Quad(v[0],v[1],v[2],v[3],color with { A=.43f });
-            var neighbors=grid.Neighbors(cell);
-            var middle=Position(grid.Center(cell),.13f);
-            for(int i=0;i<4;i++)
+            Dir[] points=[a,b,c];
+            long[] ids=[OwnerAt(a),OwnerAt(b),OwnerAt(c)];
+            if(depth>0 && (ids[0]!=ids[1] || ids[0]!=ids[2]))
             {
-                long other=owners.GetValueOrDefault(neighbors[i]);
-                if(other==id) continue;
-                bool inner=id>0 && other>0;
-                var a=v[i]*1.00012f; var b=v[(i+1)%4]*1.00012f;
-                float inset = inner ? .17f : .45f;
-                Quad(a,b,b.Lerp(middle,inset),a.Lerp(middle,inset),inner ? new Color("ffe6a1") : id>0 ? new Color("4ff8de") : color);
+                var ab=Geography.Between(a,b,.5);
+                var bc=Geography.Between(b,c,.5);
+                var ca=Geography.Between(c,a,.5);
+                Patch(a,ab,ca,depth-1);
+                Patch(ab,b,bc,depth-1);
+                Patch(ca,bc,c,depth-1);
+                Patch(ab,bc,ca,depth-1);
+                return;
+            }
+            foreach(long id in ids.Distinct())
+            {
+                if(id==0) continue;
+                Color color=id>0 ? RegionColor(id) : id==-1 ? new Color("ff8866") : new Color("d799ff");
+                var fill=new List<Vector3>(4);
+                var edge=new List<Vector3>(2);
+                for(int k=0;k<3;k++)
+                {
+                    int next=(k+1)%3;
+                    bool here=ids[k]==id;
+                    if(here) fill.Add(Position(points[k],.06f));
+                    if(here==(ids[next]==id)) continue;
+                    Dir p=here ? Crossing(points[k],points[next],id) : Crossing(points[next],points[k],id);
+                    fill.Add(Position(p,.06f));
+                    edge.Add(Position(p,.12f));
+                }
+                if(politics)
+                    for(int i=2;i<fill.Count;i++) Triangle(fill[0],fill[i-1],fill[i],color with { A=.43f });
+                if(edge.Count!=2) continue;
+                bool inner=id>0 && ids.Any(x=>x>0 && x!=id);
+                if(inner && ids.Any(x=>x>id)) continue;
+                var start=edge[0];
+                var end=edge[1];
+                var side=(end-start).Cross(start).Normalized()*(inner ? .145f : .26f);
+                var line=inner ? new Color("ffe6a1") : id>0 ? new Color("4ff8de") : color;
+                Triangle(start-side,start+side,end+side,line);
+                Triangle(start-side,end+side,end-side,line);
+            }
+        }
+        var visited=new HashSet<int>();
+        foreach(var site in sites)
+        {
+            var pending=new Queue<int>();
+            var seen=new HashSet<int>();
+            pending.Enqueue(grid.CellOf(site.Center));
+            while(pending.TryDequeue(out int cell))
+            {
+                if(!seen.Add(cell)) continue;
+                if(grid.Center(cell).AngleTo(site.Center)>site.Radius/s.PlanetRadiusKm+3.0/grid.Size) continue;
+                foreach(int next in grid.Neighbors(cell)) pending.Enqueue(next);
+                if(!visited.Add(cell)) continue;
+                var v=grid.Corners(cell);
+                Patch(v[0],v[1],v[2],2);
+                Patch(v[0],v[2],v[3],2);
             }
         }
         if(vertices==0) { overlay=null; return; }
