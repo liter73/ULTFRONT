@@ -38,6 +38,22 @@ public sealed partial class PlanetGrid
 
     public bool Valid(int cell) => cell >= 0 && cell < CellCount;
 
+    // Each face coordinate contributes at most pi/(2*Size) radians per step.
+    // Cull blocks conservatively while preserving the original row-major ordering.
+    public IEnumerable<int> CapCandidates(Dir center, double angle)
+    {
+        const int block = 32;
+        double limit = Math.Cos(Math.Min(Math.PI, angle + block*Math.PI/(4*Size)));
+        var points = Centers;
+        for (int row=0; row<6*Size; row++)
+        for (int x=0; x<Size; x+=block)
+        {
+            int start=row*Size+x, count=Math.Min(block, Size-x);
+            if (points[start+count/2].Dot(center)<limit) continue;
+            for (int k=start; k<start+count; k++) yield return k;
+        }
+    }
+
     public int CellOf(Dir d)
     {
         int face = 0;
@@ -146,7 +162,7 @@ public static class BasinGenerator
                     var shape = Shape(center, r, rng, radius);
                     var candidate = new List<int>();
                     double cosLimit = Math.Cos(Math.Min(Math.PI, r * 1.3 / radius));
-                    for (int cell = 0; cell < centers.Length; cell++)
+                    foreach (int cell in grid.CapCandidates(center, r*1.3/radius))
                         if (centers[cell].Dot(center) >= cosLimit && !taken.Contains(cell) && Inside(shape, centers[cell], radius) && !world.Terrain.At(centers[cell]).Water && !world.Terrain.At(grid.Survey(cell)).Water) candidate.Add(cell);
                     if (candidate.Count < MinPlots) continue;
                     double nearest = candidate.Min(c => centers[c].AngleTo(start)) * radius;

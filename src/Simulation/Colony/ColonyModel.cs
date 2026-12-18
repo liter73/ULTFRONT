@@ -233,6 +233,8 @@ public sealed record ColonyEvent(long Hour, string Text);
 /// <summary>Complete mutable world state; serialized as-is for saves and state hashes.</summary>
 public sealed class ColonyState
 {
+    public FluidFrame? Environment { get; set; }
+    public bool NaturalLandscape { get; set; }
     public int SchemaVersion { get; set; } = 5;
     public string[] GoodIds { get; set; } = [];
     public ulong Seed { get; set; }

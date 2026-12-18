@@ -13,7 +13,7 @@ public class AtlasTests
         var copy=ColonyWorlds.New();
         var sites=w.Grid.Centers.Where((_,i)=>i%53==0).ToArray();
         Assert.Equal(sites.Select(w.Terrain.At),sites.Select(copy.Terrain.At));
-        Assert.Equal(12,sites.Select(p=>w.Terrain.At(p).Zone).Distinct().Count());
+        Assert.Empty(Enum.GetValues<Biome>().Except(sites.Select(p=>w.Terrain.At(p).Zone)));
         Assert.False(w.FoundCity(sites.First(p=>w.Terrain.At(p).Water),"Sea").Ok);
         Assert.All(w.Plots,p=>Assert.False(w.Terrain.At(w.Grid.Center(p.Cell)).Water));
         Assert.Equal(2,w.State.Neighbors.Count);

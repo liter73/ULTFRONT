@@ -129,15 +129,16 @@ public partial class Bootstrap : Node3D
             Orbit.ChangeTilt(tilt * (float)delta);
         }
         Orbit.Update(delta, ViewSize);
+        Globe.Detail(Orbit.Normal,Orbit.Height);
         Hud.UpdateInfo(delta, Orbit.Camera.Position.Length() - Config.Radius);
     }
 
     public NVector3? SurfaceAt(Vector2 screen)
     {
         Vector3 from = Orbit.Camera.ProjectRayOrigin(screen), ray = Orbit.Camera.ProjectRayNormal(screen);
-        double? hit = SphereMath.RayIntersection(ToNumerics(from), ToNumerics(ray), Config.Radius+5.3f);
+        double? hit = SphereMath.RayIntersection(ToNumerics(from), ToNumerics(ray), Config.Radius+20.1f);
         if (!hit.HasValue) return null;
-        float t = (float)hit.Value;
+        float t = from.Length()<=Config.Radius+20.1f ? 0f : (float)hit.Value;
         for (int i=0;i<80;i++)
         {
             var point = from+ray*t;

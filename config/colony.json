@@ -2,7 +2,8 @@
   "schemaVersion": 4,
   "units": "Цены товаров — милликредиты за кг; зарплата — милликредиты за час на работника; стоимость строительства, касса, капитал — кредиты (1 кредит = 1000 милликредитов); перевозка — милликредиты за тонно-километр; массы — кг; запасы участков — тонны; размеры бассейнов и участков — км; нормы потребления — граммы на человека в сутки.",
   "seed": 20261215,
-  "planetRadiusKm": 1500,
+  "planetRadiusKm": 3000,
+  "climate": { "solarFlux": 1361, "tiltDeg": 23.44, "yearDays": 365.25, "albedo": 0.3, "gravity": 9.81, "pressurePa": 101325, "seaLevelM": 0, "emissivity": 0.61 },
   "goods": [
     {"id": "coal", "name": "Уголь", "kind": "resource", "basePrice": 20, "galacticPrice": 60},
     {"id": "iron", "name": "Железная руда", "kind": "resource", "basePrice": 25, "galacticPrice": 75},

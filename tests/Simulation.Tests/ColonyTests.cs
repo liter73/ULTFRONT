@@ -10,7 +10,7 @@ internal static class ColonyWorlds
     private static readonly Lazy<string> Json = new(() => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "colony.json")));
     public static string ConfigJson => Json.Value;
     public static ColonyConfig Config => ColonyConfig.Parse(Json.Value);
-    public static ColonyWorld New(ulong? seed = null) => ColonyWorld.Create(Config, seed);
+    public static ColonyWorld New(ulong? seed = null) => ColonyWorld.Create(Config with { NaturalLandscape = false }, seed); // Fixed dry starting scenario for economy fixtures.
 
     public static void Run(ColonyWorld world, int hours)
     {

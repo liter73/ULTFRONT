@@ -7,7 +7,7 @@ using Ultfront.Simulation.Colony;
 
 namespace Ultfront.Client;
 
-public sealed class Globe
+public sealed partial class Globe
 {
     private readonly Node3D root;
     private readonly float radius;
@@ -17,6 +17,49 @@ public sealed class Globe
     private MeshInstance3D? overlay;
     private string boundaryKey = "";
     private int stride;
+    private const int WaterTextureWidth=512;
+    private ImageTexture waterTexture=null!;
+    private byte[] waterPixels=[];
+    private int[] visibleReaches=[];
+    private int[] reachPixels=[];
+    private FluidFrame? activeFrame;
+    private long waterHour=-1;
+    private Vector2 WaterUv(int id)=>new((id%WaterTextureWidth+.5f)/WaterTextureWidth,
+        (id/WaterTextureWidth+.5f)/(waterPixels.Length/(16*WaterTextureWidth)));
+    private void UpdateWater(ColonySnapshot snapshot,bool initialize)
+    {
+        if(!initialize && waterHour==snapshot.Environment.Hour) return;
+        waterHour=snapshot.Environment.Hour;
+        activeFrame=snapshot.Environment;
+        var net=snapshot.Atlas.Terrain.Waterways;
+        if(initialize)
+        {
+            visibleReaches=Enumerable.Range(0,net.Next.Length).Where(net.Visible).ToArray();
+            reachPixels=new int[net.Next.Length];
+            for(int k=0;k<visibleReaches.Length;k++) reachPixels[visibleReaches[k]]=k;
+            int rows=1+(visibleReaches.Length+net.Reservoirs.Length+PlanetFluid.Grid.CellCount)/WaterTextureWidth;
+            waterPixels=new byte[rows*WaterTextureWidth*16];
+        }
+        var values=System.Runtime.InteropServices.MemoryMarshal.Cast<byte,float>(waterPixels.AsSpan());
+        foreach(int i in visibleReaches)
+        {
+            var c=net.LiveChannel(i,snapshot.Hour,snapshot.Environment);
+            var baseline=net.At(i,0);
+            values[4*reachPixels[i]]=(float)Math.Clamp(Math.Pow(c.Flow/Math.Max(.0001,baseline.Flow),.25),.16,2.1);
+            values[4*reachPixels[i]+1]=(float)Math.Clamp(c.Depth/Math.Max(.001,baseline.Depth),0,3);
+        }
+        for(int l=0;l<net.Reservoirs.Length;l++)
+        {
+            var lake=net.Reservoirs[l];
+            values[4*(visibleReaches.Length+l)]=(float)(net.Stage(l,snapshot.Environment.LakeVolumes[l]).Level-net.Level[lake.Outlet]);
+        }
+        int weatherStart=visibleReaches.Length+net.Reservoirs.Length;
+        for(int i=0;i<snapshot.Environment.Columns.Length;i++)
+            values[4*(weatherStart+i)]=(float)snapshot.Environment.Columns[i].CloudKgM2;
+        using var img=Image.CreateFromData(WaterTextureWidth,waterPixels.Length/(16*WaterTextureWidth),false,Image.Format.Rgbaf,waterPixels);
+        if(initialize) waterTexture=ImageTexture.CreateFromImage(img);
+        else waterTexture.Update(img);
+    }
     public Dictionary<Biome,Dir> Examples { get; } = new();
     public int RiverSegments { get; private set; }
     private static readonly Color[] Colors = Array.ConvertAll(
@@ -31,13 +74,15 @@ public sealed class Globe
         parent.AddChild(root);
     }
 
-    private static ArrayMesh MeshOf(Vector3[] points, Color[] colors, Vector3[] normals, int[] indices)
+    private static ArrayMesh MeshOf(Vector3[] points, Color[] colors, Vector3[] normals, int[] indices,Vector2[]? uv=null,Vector2[]? uv2=null)
     {
         var arrays = new Godot.Collections.Array();
         arrays.Resize((int)Mesh.ArrayType.Max);
         arrays[(int)Mesh.ArrayType.Vertex] = points;
         arrays[(int)Mesh.ArrayType.Color] = colors;
         arrays[(int)Mesh.ArrayType.Normal] = normals;
+        if(uv!=null) arrays[(int)Mesh.ArrayType.TexUV]=uv;
+        if(uv2!=null) arrays[(int)Mesh.ArrayType.TexUV2]=uv2;
         arrays[(int)Mesh.ArrayType.Index] = indices;
         var mesh = new ArrayMesh();
         mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles,arrays);
@@ -50,14 +95,17 @@ public sealed class Globe
         if (source != atlas.Terrain)
         {
             foreach(var child in root.GetChildren()) { root.RemoveChild(child); child.QueueFree(); }
+            closeTerrain=null;patchVertices=null;
             source = atlas.Terrain;
             grid = new PlanetGrid(s.GridSize);
             stride = grid.Size+1;
             faces = new Vector3[6][];
+            UpdateWater(s,true);
             BuildSurface(source);
             overlay = null;
             boundaryKey = "";
         }
+        UpdateWater(s,false);
         var key = string.Join(";",atlas.Districts.Select(d => $"{d.CityId}/{d.RegionId}/{d.Radius}")) +
             "|" + string.Join(";",atlas.Neighbors.Select(n=>n.Radius)) + politics;
         if (key == boundaryKey) return;
@@ -75,7 +123,7 @@ public sealed class Globe
         if (s.Zone == Biome.Lake) return C(Biome.Lake);
         float r=s.Moisture, t=s.Celsius, h=s.Elevation;
         var dry=C(Biome.Steppe).Lerp(C(Biome.Desert),Blend(t,18,3)*(1-Blend(r,23,6)));
-        var wet=C(Biome.Forest).Lerp(C(Biome.Rainforest),Blend(t,23,3)*Blend(r,72,6));
+        var wet=C(Biome.Forest).Lerp(C(Biome.Rainforest),Blend(t,18,3)*Blend((float)s.AnnualRainMm,2000,300));
         var color=dry.Lerp(C(Biome.Meadow),Blend(r,40,7)).Lerp(wet,Blend(r,58,8));
         color=C(Biome.Taiga).Lerp(color,Blend(t,8,3));
         color=C(Biome.Tundra).Lerp(color,Blend(t,0,3));
@@ -96,10 +144,12 @@ public sealed class Globe
         }
         var normals = new Vector3[6][];
         var colors = new Color[6][];
+        var lakeUv=new Vector2[6][]; var lakeDepth=new Vector2[6][];
         Parallel.For(0,6,f =>
         {
             var v = faces[f] = new Vector3[stride*stride];
             var col = colors[f] = new Color[v.Length];
+            var coords=lakeUv[f]=new Vector2[v.Length]; var depths=lakeDepth[f]=new Vector2[v.Length];
             var normal = normals[f] = new Vector3[v.Length];
             for (int j=0;j<=n;j++)
             for (int i=0;i<=n;i++)
@@ -107,9 +157,16 @@ public sealed class Globe
                 int k=j*stride+i;
                 var dir = grid.Point(f,i,j);
                 var sample = land.At(dir);
-                float rise = Math.Clamp(sample.Elevation*.00135f,0,5.25f);
+                var net=land.Waterways;
+                int cell=net.Grid.CellOf(dir),lake=net.LakeIds[cell];
+                if(lake>=0)
+                {
+                    coords[k]=WaterUv(visibleReaches.Length+lake);
+                    depths[k]=new Vector2(1,(float)(net.Level[cell]-land.Ground(dir)));
+                }
+                float rise = Math.Clamp(sample.Elevation*.0021f,0,20f);
                 v[k]=ColonyView.ToGodot(dir)*(radius+rise);
-                col[k]=TerrainColor(sample);
+                col[k]=TerrainColor(sample.Zone==Biome.Lake ? land.Raw(dir) : sample) with { A=Mathf.Clamp(.5f+sample.Elevation/512f,0,1) };
             }
             for (int j=0;j<=n;j++)
             for (int i=0;i<=n;i++)
@@ -133,14 +190,17 @@ public sealed class Globe
             else normals[f][k]=edges[key].Normalized();
         }
         var mat = new ShaderMaterial { Shader = GD.Load<Shader>("res://src/Client/Landscape.gdshader") };
+        groundMaterial=mat;
+        mat.SetShaderParameter("hydrology",waterTexture);
         for(int f=0;f<6;f++)
-            root.AddChild(new MeshInstance3D { Name="Continent"+f, Mesh=MeshOf(faces[f],colors[f],normals[f],indices), MaterialOverride=mat });
+            root.AddChild(new MeshInstance3D { Name="Continent"+f, Mesh=MeshOf(faces[f],colors[f],normals[f],indices,lakeUv[f],lakeDepth[f]), MaterialOverride=mat });
         Rivers(land);
         Vegetation(land);
+        Clouds(land);
     }
 
     // Ray against the two triangles of the exact cube cell used for rendering.
-    public float RadiusAt(Dir dir)
+    private float BaseRadius(Dir dir)
     {
         var (face,i,j)=grid.Decompose(grid.CellOf(dir));
         var vertices=faces[face];
@@ -155,77 +215,90 @@ public sealed class Globe
 
     public Vector3 Position(Dir at,float lift=0) => ColonyView.ToGodot(at)*(RadiusAt(at)+lift);
 
-    // Accumulate runoff on the same cubed sphere, with a strictly downhill edge per cell.
-    // Local depressions end a stream. No wrap seam at the face boundaries.
+    // Each reach has two sloping banks, shallow margins and a recessed thalweg.
     private void Rivers(Geography land)
     {
         Examples.Clear();
-        int n=grid.CellCount;
-        int[] height=new int[n], flow=new int[n];
-        var centers=new Dir[n];
-        Parallel.For(0,n,i=>{
-            centers[i]=grid.Survey(i);
-            var sample=land.At(centers[i]);
-            height[i]=sample.Water ? -10000 : sample.Elevation;
-            flow[i]=sample.Moisture;
-        });
-        var tool=new SurfaceTool();
-        tool.Begin(Mesh.PrimitiveType.Triangles);
+        var net=land.Waterways;
+        int reaches=Enumerable.Range(0,net.Next.Length).Count(net.Visible);
+        var vertices=new Vector3[reaches*63];
+        var normals=new Vector3[vertices.Length];
+        var colors=new Color[vertices.Length];
+        var uv=new Vector2[vertices.Length]; var uv2=new Vector2[vertices.Length];
+        var indices=new int[reaches*288];
+        int vertex=0,index=0;
         RiverSegments=0;
-        var downstream=new int[n];
-        Array.Fill(downstream,-1);
-        foreach(int i in Enumerable.Range(0,n).OrderByDescending(i=>height[i]))
+        var deep=new Color("144869");
+        var margin=new Color("428f9e");
+        var bank=new Color("938362");
+        var grass=new Color("70804c");
+        Color[] tint=[grass,bank,margin,deep,margin,bank,grass];
+        float[] lateral=[-2,-1.34f,-1,0,1,1.34f,2];
+        for(int i=0;i<net.Next.Length;i++)
         {
-            if(height[i]<0) break;
-            int dest=i;
-            double steepest=0;
-            var (face,x,y)=grid.Decompose(i);
-            for(int dy=-1;dy<=1;dy++)
-            for(int dx=-1;dx<=1;dx++)
+            int j=net.Next[i];
+            if(!net.Visible(i)) continue;
+            var a=net.Points[i]; var b=net.Points[j];
+            var channel=net.At(i,0);
+            float endWidth=net.Next[j]<0 ? (float)channel.Width : (float)net.At(j,0).Width;
+            float scale=radius/(float)(1000*land.RadiusKm);
+            float width=Mathf.Max(.014f,(float)channel.Width*scale*2.5f);
+            float crest=(float)channel.Bank*.00135f;
+            float depth=(float)channel.Depth*.00135f;
+
+            const int steps=8;
+            for(int step=0;step<=steps;step++)
             {
-                if(dx==0 && dy==0) continue;
-                int u=x+dx, v=y+dy;
-                int j=u>=0 && v>=0 && u<grid.Size && v<grid.Size
-                    ? (face*grid.Size+v)*grid.Size+u
-                    : grid.CellOf(grid.Point(face,u+.5,v+.5));
-                if(height[j]>=height[i]) continue;
-                double slope=(height[i]-height[j])/Math.Sqrt(2-2*centers[i].Dot(centers[j]));
-                if(slope>steepest) { steepest=slope; dest=j; }
-            }
-            if(dest==i) continue;
-            flow[dest]+=flow[i];
-            if(flow[i]<1150) continue;
-            downstream[i]=dest;
-        }
-        // Round bends between successive edge midpoints and drape each short reach over the mesh.
-        var tributary = new bool[n];
-        foreach (int d in downstream) if (d>=0) tributary[d]=true;
-        for(int i=0;i<n;i++)
-        {
-            int dest=downstream[i];
-            if (dest<0) continue;
-            var a=ColonyView.ToGodot(centers[i]);
-            var b=ColonyView.ToGodot(centers[dest]);
-            var mid=(a+b).Normalized();
-            var end=downstream[dest]<0 ? b : (b+ColonyView.ToGodot(centers[downstream[dest]])).Normalized();
-            float width=Math.Clamp(Mathf.Sqrt(flow[i])*.003f,.075f,.33f);
-            var u=Position(ColonyView.ToDir(tributary[i] ? mid : a),.054f);
-            var side=a.Cross(b).Normalized()*width;
-            for(int step=tributary[i]?1:0;step<=6;step++)
-            {
-                float t=step/6f;
-                var dir=mid.Lerp(b,t).Lerp(b.Lerp(end,t),t);
-                var v=Position(ColonyView.ToDir(dir),.054f);
-                var across=u.Cross(v).Normalized()*width;
-                foreach(var point in new[]{u-side,u+side,v+across,u-side,v+across,v-across})
-                {tool.SetNormal(point.Normalized()); tool.AddVertex(point);}
-                side=across; u=v;
+                double t=(double)step/steps;
+                var dir=net.Reach(i,t);
+                var center=ColonyView.ToGodot(dir);
+                var side=ColonyView.ToGodot(net.Reach(i,t-.001).Cross(net.Reach(i,t+.001)).Normalized());
+                for(int k=0;k<7;k++)
+                {
+                    float lift=k switch { 0 or 6=>.005f,1 or 5=>.035f+crest,3=>.035f-Math.Min(depth,.025f),_=>.035f };
+                    var p=(center+side*(lateral[k]*Mathf.Lerp(width,Mathf.Max(.014f,endWidth*scale*2.5f),Mathf.SmoothStep(0,1,(float)t))/radius)).Normalized();
+                    int v=vertex++;
+                    vertices[v]=Position(ColonyView.ToDir(p),lift);
+                    colors[v]=tint[k];
+                    normals[v]=side;
+                    uv[v]=WaterUv(reachPixels[i]);
+                    uv2[v]=new Vector2(k is 0 or 6 ? 0 : (vertices[v]-Position(dir,lift)).Dot(side), k is 2 or 3 or 4 ? depth : 0);
+                    if(step==0 || k==0) continue;
+                    indices[index++]=v-8; indices[index++]=v-7; indices[index++]=v;
+                    indices[index++]=v-8; indices[index++]=v; indices[index++]=v-1;
+                }
             }
             RiverSegments++;
         }
-        if(RiverSegments>0) root.AddChild(new MeshInstance3D { Name="Rivers",Mesh=tool.Commit(),
-            MaterialOverride=new StandardMaterial3D { AlbedoColor=new Color("398eac"),Roughness=.36f,
-                CullMode=BaseMaterial3D.CullModeEnum.Disabled },CastShadow=GeometryInstance3D.ShadowCastingSetting.Off });
+        var riverMaterial=new ShaderMaterial { Shader=GD.Load<Shader>("res://src/Client/RiverWater.gdshader") };
+        riverMaterial.SetShaderParameter("hydrology",waterTexture);
+        if(RiverSegments>0) root.AddChild(new MeshInstance3D { Name="Rivers",Mesh=MeshOf(vertices,colors,normals,indices,uv,uv2),
+            MaterialOverride=riverMaterial,CastShadow=GeometryInstance3D.ShadowCastingSetting.Off });
+    }
+
+    private void Clouds(Geography land)
+    {
+        var atmosphere=new PlanetGrid(18);
+        var material=new ShaderMaterial { Shader=GD.Load<Shader>("res://src/Client/CloudCover.gdshader") };
+        material.SetShaderParameter("hydrology",waterTexture);
+        int start=visibleReaches.Length+land.Waterways.Reservoirs.Length;
+        for(int face=0;face<6;face++)
+        {
+            var tool=new SurfaceTool(); tool.Begin(Mesh.PrimitiveType.Triangles);
+            for(int y=0;y<atmosphere.Size;y++) for(int x=0;x<atmosphere.Size;x++)
+            {
+                void Vertex(int i,int j)
+                {
+                    var p=atmosphere.Point(face,i,j);var n=ColonyView.ToGodot(p);
+                    tool.SetNormal(n);tool.SetUV(WaterUv(start+PlanetFluid.Grid.CellOf(p)));
+                    tool.AddVertex(n*(radius+21));
+                }
+                Vertex(x,y);Vertex(x+1,y+1);Vertex(x+1,y);
+                Vertex(x,y);Vertex(x,y+1);Vertex(x+1,y+1);
+            }
+            root.AddChild(new MeshInstance3D { Name="Weather"+face,Mesh=tool.Commit(),MaterialOverride=material,
+                CastShadow=GeometryInstance3D.ShadowCastingSetting.Off });
+        }
     }
 
     private void Vegetation(Geography terrain)

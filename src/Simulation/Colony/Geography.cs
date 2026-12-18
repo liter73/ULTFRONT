@@ -6,6 +6,8 @@ public enum Biome { Ocean, Lake, Coast, Desert, Steppe, Meadow, Forest, Rainfore
 
 public readonly record struct TerrainSample(Biome Zone, int Elevation, int Celsius, int Moisture)
 {
+    public double AnnualRainMm { get; init; }
+    public double RunoffMm { get; init; }
     public bool Water => Zone is Biome.Ocean or Biome.Lake;
     public bool Arable => !Water && Zone is not (Biome.Ice or Biome.Alpine);
     public double Travel => Zone switch
@@ -19,11 +21,12 @@ public readonly record struct TerrainSample(Biome Zone, int Elevation, int Celsi
 }
 
 /// Continuous 3D value noise on unit directions, so neither the poles nor cube edges have a seam.
-public sealed class Geography(ulong seed, Dir home, double radius)
+public sealed partial class Geography(ulong seed, Dir home, double radius, PlanetClimate? parameters = null,bool natural=false)
 {
+    public bool Natural=>natural;
     public ulong Seed => seed;
     private static double Mix(double a, double b, double t) => a + (b - a) * t;
-    private static double Smooth(double t) => t*t*(3-2*t);
+    private static double Smooth(double t) => t*t*t*(t*(6*t-15)+10);
     private double Noise(Dir p, double frequency, int channel)
     {
         double x = p.X*frequency, y = p.Y*frequency, z = p.Z*frequency;
@@ -44,28 +47,43 @@ public sealed class Geography(ulong seed, Dir home, double radius)
         return Mix(Mix(Row(j,k),Row(j+1,k),v),Mix(Row(j,k+1),Row(j+1,k+1),v),w);
     }
 
-    public TerrainSample At(Dir p)
+    public int Ground(Dir p)=>Elevation(p);
+    private int Elevation(Dir p)
     {
         double dist = Math.Sqrt(Math.Max(0,2-2*p.Dot(home)))*radius;
         double fine = Noise(p,82,6);
-        double baseLand = Noise(p,2.8,1) + .43*Noise(p,7,2) + .19*Noise(p,17,3) + .09*Noise(p,38,4) + .035*fine;
+        var warped = new Dir(p.X+.07*Noise(p,4,21),p.Y+.07*Noise(p,4,22),p.Z+.07*Noise(p,4,23)).Normalized();
+        double baseLand = Noise(warped,2.8,1) + .43*Noise(warped,7,2) + .19*Noise(p,17,3) + .09*Noise(p,38,4) + .035*fine;
         double ridge = Math.Pow(1-Math.Abs(Noise(p,11,5)),4) * Math.Max(0,Noise(p,5,8)+.22);
-        double elevation = baseLand*2750 + Math.Clamp(baseLand*5,0,1)*ridge*3650;
+        double bed = baseLand*2750 + Uplift(warped) + Smooth(Math.Clamp(baseLand*5,0,1))*ridge*2400 - Climate.SeaLevelM;
+        if(natural)
+        {
+            double rugged=1-Math.Exp(-Math.Abs(bed)/1200);
+            double detail=Noise(p,128,62)*55+Noise(p,310,63)*22+Noise(p,750,64)*9;
+            return (int)Math.Round(bed+detail*rugged);
+        }
+        double elevation = bed;
         // A guaranteed terrestrial corridor around the landing site supports the initial supply chain.
         double plain = 240 + 165*Noise(p,30,7) + 60*fine;
         double fade = Smooth(Math.Clamp((dist-105)/280,0,1));
         elevation = Mix(plain, Math.Max(plain,elevation), fade);
         double edge = Smooth(Math.Clamp((dist-310)/155,0,1));
-        elevation = Mix(elevation, baseLand*2750 + Math.Clamp(baseLand*5,0,1)*ridge*3650,edge);
-        int h = (int)Math.Round(elevation);
-        int temp = (int)Math.Round(31-53*p.Y*p.Y - .006*Math.Max(0,h) + 5*Noise(p,6,9));
-        int rain = (int)Math.Clamp(51+47*Noise(p,6,10)+23*Noise(p,24,11)+10*fine,0,100);
-        bool lake = h is > 0 and < 1300 && dist > 325 && Noise(p,18,14) > .81;
-        Biome zone = h <= 0 ? Biome.Ocean : lake ? Biome.Lake : temp < -10 || h > 3700 ? Biome.Ice :
+        elevation = Mix(elevation, bed,edge);
+        return (int)Math.Round(elevation);
+    }
+
+    internal TerrainSample Raw(Dir p)
+    {
+        int h=Elevation(p);
+        int temp = (int)Math.Round(MeanTemperature(p.Y,h));
+        double rainMm = AnnualPrecipitation(p);
+        double demand = PotentialEvaporation(temp);
+        int rain = (int)Math.Clamp(100*rainMm/(rainMm+demand),0,100);
+        Biome zone = h <= 0 ? Biome.Ocean : temp < -10 || h > 3700 ? Biome.Ice :
             h > 2200 ? Biome.Alpine : h < 70 ? Biome.Coast : temp < 0 ? Biome.Tundra :
             temp < 8 ? Biome.Taiga : rain < 23 && temp > 18 ? Biome.Desert : rain < 40 ? Biome.Steppe :
-            rain < 58 ? Biome.Meadow : temp > 23 && rain > 72 ? Biome.Rainforest : Biome.Forest;
-        return new(zone, h, temp, rain);
+            rain < 58 ? Biome.Meadow : temp >= 18 && rainMm >= 2000 ? Biome.Rainforest : Biome.Forest;
+        return new(zone, h, temp, rain) { AnnualRainMm=rainMm, RunoffMm=rainMm-rainMm*demand/Math.Sqrt(rainMm*rainMm+demand*demand) };
     }
 
     public static Dir Between(Dir a, Dir b, double t)

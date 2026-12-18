@@ -37,10 +37,19 @@ public sealed partial class ColonyWorld
         types = config.Enterprises.ToDictionary(e => e.Id, StringComparer.Ordinal);
         needGood = config.Needs.Select(n => config.GoodIndex(n.Good)).ToArray();
         Grid = PlanetGrid.For(config.PlanetRadiusKm, config.Land.PlotKm);
-        Terrain = new Geography(state.Seed, Dir.FromLatLon(config.Start.LatitudeDeg, config.Start.LongitudeDeg), RadiusKm);
+        Terrain = new Geography(state.Seed, Dir.FromLatLon(config.Start.LatitudeDeg, config.Start.LongitudeDeg), RadiusKm, config.Climate,state.NaturalLandscape);
+        fluids=new PlanetFluid(Terrain);
+        State.Environment??=fluids.Initial(state.Hour);
+        var saved=State.Environment;
+        if(saved.Hour<0 || saved.Hour>state.Hour || saved.Columns?.Length!=PlanetFluid.Grid.CellCount ||
+            saved.LakeVolumes?.Length!=Terrain.Waterways.Reservoirs.Length || saved.Spills?.Length!=saved.LakeVolumes.Length ||
+            saved.Columns.Any(c=>!double.IsFinite(c.Air+c.Sea+c.Rain+c.PressurePa) || c.PressurePa<=0) ||
+            saved.LakeVolumes.Any(v=>!double.IsFinite(v) || v<0))
+            throw new ArgumentException("Повреждено сохранённое состояние атмосферы или водоёмов.");
         IndexPlots();
     }
 
+    private readonly PlanetFluid fluids;
     public PlanetGrid Grid { get; }
     public long Hour => State.Hour;
     public double RadiusKm => Config.PlanetRadiusKm;
@@ -65,11 +74,11 @@ public sealed partial class ColonyWorld
     {
         ArgumentNullException.ThrowIfNull(config);
         ulong worldSeed = seed ?? config.Seed;
-        var state = new ColonyState { Seed = worldSeed, GoodIds = config.Goods.Select(g => g.Id).ToArray() };
+        var state = new ColonyState { NaturalLandscape=config.NaturalLandscape,Seed = worldSeed, GoodIds = config.Goods.Select(g => g.Id).ToArray() };
         var world = new ColonyWorld(config, state);
         world.InitializeArrays();
         var start = config.Start;
-        Dir capitalAt = Dir.FromLatLon(start.LatitudeDeg, start.LongitudeDeg);
+        Dir capitalAt = world.Terrain.LandingSite(Dir.FromLatLon(start.LatitudeDeg, start.LongitudeDeg));
         BasinGenerator.Generate(world, capitalAt, new RandomStreams(worldSeed));
         var capital = world.AddCity(start.Name, capitalAt, start.Population);
         world.Pay(Ledger.Galaxy, Ledger.Treasury, Credits(start.Treasury), MoneyReason.Endowment);
@@ -89,7 +98,15 @@ public sealed partial class ColonyWorld
                     .OrderBy(p => world.Grid.Center(p.Cell).AngleTo(capitalAt)).ThenBy(p => p.Cell).First();
                 cell = plot.Cell; at = world.Grid.Survey(plot.Cell);
             }
-            else at = capitalAt.Offset(ring++ * 2.1 + 0.6, 16 / config.PlanetRadiusKm);
+            else
+            {
+                double bearing = ring++ * 2.1 + .6;
+                var nearby = world.Plots.Select(p => world.Grid.Survey(p.Cell))
+                    .Where(p => world.DistanceKm(p,capitalAt)<25).ToArray();
+                at = Enumerable.Range(0,32).Select(k => capitalAt.Offset(bearing+k*Math.Tau/32,16/world.RadiusKm))
+                    .Where(p => !world.SiteTaken(p))
+                    .OrderByDescending(p => nearby.All(q => world.DistanceKm(p,q)>=7)).First();
+            }
             var e = world.AddEnterprise(type, Owner.State, capital.Id, at, cell);
             if (type.Site == EnterpriseSite.Basin) e.Level = config.Land.StartMineLevel;
             // Starting plants arrive with a day of raw materials so the first hour does not trigger imports.
@@ -170,7 +187,7 @@ public sealed partial class ColonyWorld
             .DefaultIfEmpty(double.MaxValue).Min();
         if (nearest < rules.MinDistanceKm)
             return CommandResult.Fail($"Слишком близко к другому городу: {nearest:0} км, нужно не меньше {rules.MinDistanceKm:0} км.");
-        if (Terrain.At(at).Water || Terrain.At(at).Zone is Biome.Ice or Biome.Alpine)
+        if (Terrain.At(at,State.Environment!).Water || Terrain.At(at).Zone is Biome.Ice or Biome.Alpine)
             return CommandResult.Fail("Для поселения нужна пригодная суша.");
         if (State.Neighbors.Any(n => DistanceKm(at,n.Center) <= Reach(n)+150))
             return CommandResult.Fail("Слишком близко к границе другого государства.");
@@ -201,7 +218,7 @@ public sealed partial class ColonyWorld
             cell = p.Cell;
 
         }
-        if (Foreign(at) || Terrain.At(at).Water || (typeId == "farm" && !Terrain.At(at).Arable))
+        if (Foreign(at) || Terrain.At(at,State.Environment!).Water || (typeId == "farm" && !Terrain.At(at).Arable))
             return CommandResult.Fail("На этой территории строить нельзя.");
         if (SiteTaken(at)) return CommandResult.Fail("Площадка занята. Отступите не менее 4 км от зданий и строек.");
         var city = NearestCity(at);
@@ -233,17 +250,29 @@ public sealed partial class ColonyWorld
         for (int i=0; i<=spans; i++)
         {
             var point = Geography.Between(a,b,i/(double)spans);
-            var land = Terrain.At(point);
+            var land = Terrain.At(point,State.Environment!);
             if (Foreign(point)) return CommandResult.Fail("Трасса пересекает чужую границу.");
             if (land.Water) return CommandResult.Fail("Трасса пересекает воду. Выберите сухопутный маршрут.");
             complexity += land.Travel;
         }
         double weightedKm = km * complexity/(spans+1);
+        // Masonry viaduct with short arches. Convert deck, abutment and pier volumes
+        // to equivalent earthwork for a 7 m carriageway with a 0.3 m base.
+        int bridges=0;
+        foreach(var river in Terrain.Waterways.Crossings(a,b,State.Hour,State.Environment))
+        {
+            double length=river.Width+4*river.Bank;
+            int arches=(int)Math.Ceiling(length/12);
+            double clearance=Math.Max(river.Bank,river.Depth)+1;
+            double masonry=7*(length*.6+(arches+1)*1.5*clearance);
+            weightedKm+=masonry/(7*.3*1000);
+            bridges++;
+        }
         var city = NearestCity(a) ?? Capital;
         long steelKg = (long)Math.Ceiling(weightedKm * t.RoadSteelKgPerKm);
         long cost = (long)Math.Ceiling(weightedKm * t.RoadCostPerKm);
         int hours = Math.Max(1, (int)Math.Ceiling(weightedKm / 100 * t.RoadBuildHoursPer100Km));
-        var result = StartProject(ProjectKind.Road, "road", $"Магистраль {km:0} км", Owner.State, a, b, null, Credits(cost),
+        var result = StartProject(ProjectKind.Road, "road", $"Магистраль {km:0} км" + (bridges>0 ? $" · мостов {bridges}" : ""), Owner.State, a, b, null, Credits(cost),
             Ledger.CityAccount(city.Id), Kg(steelKg), hours, 0);
         if (result.Ok) { State.Projects[^1].CityId = city.Id; Log($"Начата стройка магистрали длиной {km:0} км."); }
         return result;
@@ -289,6 +318,7 @@ public sealed partial class ColonyWorld
     public void AdvanceOneHour()
     {
         State.Hour++;
+        if(State.Hour%6==0) State.Environment=fluids.Step(State.Environment!,State.Hour);
         DeliverShipments();
         ProgressProjects();
         Produce();

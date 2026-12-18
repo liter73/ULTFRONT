@@ -36,7 +36,7 @@ public sealed record ColonySnapshot(long Hour, long Treasury, long InvestorsCash
     long StateIncomeYesterday, long StateSpendingYesterday, long ImportSpendYesterday, long Population,
     GoodView[] Goods, CityView[] Cities, EnterpriseView[] Enterprises, BasinView[] Basins, PlotView[] Plots, ProjectView[] Projects,
     RoadView[] Roads, int ShipmentCount, ShipmentView[] Shipments, ColonyEvent[] Events, double PlanetRadiusKm, int GridSize,
-    SocietyView Society, FinanceView Finance, Atlas Atlas)
+    SocietyView Society, FinanceView Finance, Atlas Atlas, FluidFrame Environment)
 {
     /// <summary>Plot state for any cell of a basin: the changed plots list first, else untouched state land.</summary>
     public PlotView? Plot(int cell)
@@ -140,6 +140,6 @@ public sealed partial class ColonyWorld
         return new ColonySnapshot(s.Hour, s.Ledger.Balance(Ledger.Treasury), s.Ledger.Balance(Ledger.Investors),
             s.StateIncomeYesterday, s.StateSpendingYesterday, s.ImportSpendYesterday, s.Cities.Sum(c => c.Population),
             goods, cities, enterprises, basinViews, changed.ToArray(), projects, roads, s.Shipments.Count, shipments, s.Events.ToArray(), Config.PlanetRadiusKm, Grid.Size,
-            SocietyPicture(), Finance(), AtlasView());
+            SocietyPicture(), Finance(), AtlasView(),s.Environment!);
     }
 }

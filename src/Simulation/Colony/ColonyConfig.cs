@@ -57,6 +57,8 @@ public sealed record ColonyConfig(int SchemaVersion, string Units, ulong Seed, d
     NeedDefinition[] Needs, TierDefinition[] Tiers, CityRules City, TransportRules Transport, MarketRules Market,
     FiscalRules Fiscal, InvestorRules Investors, SocietyRules Society, FinanceRules Finance, GalacticRules Galactic, StartRules Start, int[] Speeds)
 {
+    public bool NaturalLandscape { get; init; } = true;
+    public PlanetClimate Climate { get; init; } = new();
     public const int CurrentSchemaVersion = 4;
     public const long MilliPerCredit = 1000;
     public const long GramsPerKg = 1000;
@@ -97,6 +99,7 @@ public sealed record ColonyConfig(int SchemaVersion, string Units, ulong Seed, d
             if (!condition) throw new ArgumentException("Invalid colony config: " + message);
         }
         Require(SchemaVersion == CurrentSchemaVersion, $"schemaVersion must be {CurrentSchemaVersion}.");
+        Require(Climate is { Valid: true }, "invalid planetary climate");
         Require(PlanetRadiusKm is >= 100 and <= 100_000, "planetRadiusKm must be within 100..100000.");
         Require(Goods is { Length: > 0 } && Goods.Select(g => g.Id).Distinct().Count() == Goods.Length, "goods must be unique.");
         foreach (var g in Goods)

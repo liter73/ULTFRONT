@@ -252,10 +252,11 @@ public partial class PrototypeChecks : Node
         // A free plot of the coal basin next to the capital: a click opens the plot panel.
         var grid = new PlanetGrid(start.GridSize);
         var coalBasin = start.Basins.Where(b => start.Goods[b.Good].Id == "coal").OrderBy(b => b.Cells.Min(c => grid.Center(c).AngleTo(city.Position))).First();
-        int freeCell = coalBasin.Cells.Where(c => start.Plot(c)!.EnterpriseId is null).OrderBy(c => grid.Center(c).AngleTo(city.Position)).First();
-        orbit.Focus(ColonyView.ToGodot(grid.Center(freeCell))); orbit.Update(10, size);
+        int freeCell = coalBasin.Cells.Where(c => start.Plot(c)!.EnterpriseId is null)
+            .OrderByDescending(c => start.Enterprises.Min(e => grid.Survey(c).AngleTo(e.Position))).First();
+        orbit.Focus(ColonyView.ToGodot(grid.Survey(freeCell))); orbit.Update(10, size);
         await Frames(4);
-        Vector2? plotPoint = view.Point(grid.Center(freeCell));
+        Vector2? plotPoint = view.Point(grid.Survey(freeCell));
         Check(plotPoint.HasValue, "Basin plot is projected onto the visible planet");
         view.ClearSelection();
         await Click(plotPoint!.Value, MouseButton.Left);

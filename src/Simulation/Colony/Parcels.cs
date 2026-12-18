@@ -21,7 +21,7 @@ public sealed partial class PlanetGrid
         return Point(face,i+Offset((uint)id),j+Offset((uint)id ^ 0xb3474321u));
     }
 
-    private IEnumerable<int> Nearby(int id)
+    internal IEnumerable<int> Nearby(int id)
     {
         var (face,i,j) = Decompose(id);
         for(int y=j-3;y<=j+3;y++)
