@@ -41,8 +41,11 @@ public sealed record InfluenceWeights(int Income, int Property, int Administrati
 /// the window of the influence channels and how long daily history is kept in full.</summary>
 public sealed record SocietyRules(long CapitalLeaders, long CityLeaders, long StateEnterpriseDirectors, int LeaderWageMultiple,
     long OwnersPerPrivateLevel, int StableAfterDays, int InfluenceWindowDays, InfluenceWeights InfluenceWeights, int HistoryDays);
-/// <summary>Money journal: how many closed days are kept with every account, reason and good.</summary>
-public sealed record FinanceRules(int JournalDays);
+/// <summary>Bounded aggregate and exact histories of the same cash transfers.</summary>
+public sealed record FinanceRules(int JournalDays)
+{
+    public int PaymentHistoryLimit { get; init; } = 8192;
+}
 public sealed record GalacticRules(int DeliveryHours);
 public sealed record StartRules(string Name, double LatitudeDeg, double LongitudeDeg, long Population, long HouseholdCash,
     long Treasury, Flow[] Stock, string[] Enterprises);
@@ -59,11 +62,12 @@ public sealed record ColonyConfig(int SchemaVersion, string Units, ulong Seed, d
 {
     public bool NaturalLandscape { get; init; } = true;
     public PlanetClimate Climate { get; init; } = new();
+    [JsonIgnore] public EconomicCatalog Catalog { get; init; } = null!;
     public const int CurrentSchemaVersion = 4;
     public const long MilliPerCredit = 1000;
     public const long GramsPerKg = 1000;
 
-    public static ColonyConfig Parse(string json)
+    public static ColonyConfig Parse(string json, string catalogJson)
     {
         var options = new JsonSerializerOptions
         {
@@ -77,9 +81,16 @@ public sealed record ColonyConfig(int SchemaVersion, string Units, ulong Seed, d
         };
         options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false));
         ColonyConfig? config;
-        try { config = JsonSerializer.Deserialize<ColonyConfig>(json, options); }
+        EconomicCatalog? catalog;
+        try
+        {
+            config = JsonSerializer.Deserialize<ColonyConfig>(json, options);
+            catalog = JsonSerializer.Deserialize<EconomicCatalog>(catalogJson, options);
+        }
         catch (JsonException e) { throw new ArgumentException("Invalid colony config: " + e.Message, e); }
         if (config is null) throw new ArgumentException("Empty colony config.");
+        if (catalog is null) throw new ArgumentException("Empty economic catalog.");
+        config = config with { Catalog = catalog };
         config.Validate();
         return config;
     }
@@ -105,6 +116,8 @@ public sealed record ColonyConfig(int SchemaVersion, string Units, ulong Seed, d
         foreach (var g in Goods)
             Require(!string.IsNullOrWhiteSpace(g.Id) && !string.IsNullOrWhiteSpace(g.Name) && g.BasePrice > 0 &&
                 (g.GalacticPrice is null || g.GalacticPrice >= g.BasePrice), $"good {g.Id}: positive base price, galactic price >= base.");
+        Require(Catalog is not null, "economic catalog is required.");
+        Catalog.Validate(Goods);
         var goods = Goods.Select(g => g.Id).ToHashSet();
         Require(Basins.Select(d => d.Good).Distinct().Count() == Basins.Length, "one basin rule per good.");
         foreach (var d in Basins)
@@ -163,7 +176,8 @@ public sealed record ColonyConfig(int SchemaVersion, string Units, ulong Seed, d
             so.InfluenceWeights.Income >= 0 && so.InfluenceWeights.Property >= 0 && so.InfluenceWeights.Administration >= 0 &&
             so.InfluenceWeights.Income + so.InfluenceWeights.Property + so.InfluenceWeights.Administration > 0 && so.HistoryDays is >= 30 and <= 3650,
             "society rules are out of range.");
-        Require(Finance.JournalDays is >= 1 and <= 365, "finance rules are out of range.");
+        Require(Finance.JournalDays is >= 1 and <= 365 && Finance.PaymentHistoryLimit is >= 16 and <= 16384,
+            "finance rules are out of range.");
         Require(Investors.StartCapital >= 0 && Investors.MaxPaybackDays > 0 && Galactic.DeliveryHours >= 0, "investor and galactic rules are out of range.");
         var s = Start;
         Require(!string.IsNullOrWhiteSpace(s.Name) && s.LatitudeDeg is >= -90 and <= 90 && s.LongitudeDeg is >= -180 and <= 180 &&

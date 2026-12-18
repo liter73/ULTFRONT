@@ -19,5 +19,6 @@
   <ItemGroup>
     <Compile Include="../../src/Simulation/**/*.cs" Link="Simulation/%(RecursiveDir)%(Filename)%(Extension)" />
     <None Include="../../config/colony.json" Link="colony.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../config/economy-catalog.json" Link="economy-catalog.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

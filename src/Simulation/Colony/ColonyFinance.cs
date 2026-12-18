@@ -16,16 +16,16 @@ public enum MoneyReason
 }
 
 /// <summary>All transfers of one day between two accounts for one reason and good, summed (money in milli-credits, goods in grams).</summary>
-public sealed class JournalLine
+public sealed record JournalLine
 {
-    public long From { get; set; }
-    public long To { get; set; }
-    public MoneySector FromSector { get; set; }
-    public MoneySector ToSector { get; set; }
-    public MoneyReason Reason { get; set; }
-    public int Good { get; set; } = -1;
-    public long Amount { get; set; }
-    public long Grams { get; set; }
+    public long From { get; init; }
+    public long To { get; init; }
+    public MoneySector FromSector { get; init; }
+    public MoneySector ToSector { get; init; }
+    public MoneyReason Reason { get; init; }
+    public int Good { get; init; } = -1;
+    public long Amount { get; init; }
+    public long Grams { get; init; }
 }
 
 /// <summary>A closed day of the journal with the money each sector held at its end.</summary>
@@ -37,13 +37,13 @@ public sealed record MoneyFlowView(MoneyReason Reason, MoneySector Counterpart, 
 public sealed record SectorFinanceView(MoneySector Sector, long Opening, long Closing, long In, long Out,
     MoneyFlowView[] Incoming, MoneyFlowView[] Outgoing);
 public sealed record FinancePeriodView(long FirstDay, long LastDay, SectorFinanceView[] Sectors);
-/// <summary>The last closed day and the whole kept journal; null until a day has closed.</summary>
-public sealed record FinanceView(FinancePeriodView? Yesterday, FinancePeriodView? Window);
+/// <summary>Closed-period reports and the latest exact payments, which are available even during the first day.</summary>
+public sealed record FinanceView(FinancePeriodView? Yesterday, FinancePeriodView? Window, CashHistoryView Payments);
 
 public sealed partial class ColonyWorld
 {
     public const int SectorCount = 6;
-    private Dictionary<(long From, long To, MoneyReason Reason, int Good), JournalLine>? journalIndex;
+    private Dictionary<(long From, long To, MoneyReason Reason, int Good), int>? journalIndex;
     private FinanceView? financeView;
     /// <summary>A project being completed: it has already left the project list but still pays out its escrow.</summary>
     private Project? completing;
@@ -52,34 +52,59 @@ public sealed partial class ColonyWorld
     public static bool IsInternal(MoneyReason reason) =>
         reason is MoneyReason.ConstructionReserve or MoneyReason.ConstructionTopUp or MoneyReason.ConstructionRefund;
 
-    /// <summary>Every payment goes through here: the ledger moves the money and the journal records why.</summary>
+    /// <summary>Validates and prepares both journal entries before committing the transfer to the live ledger.</summary>
     internal void Pay(long from, long to, long amount, MoneyReason reason, int good = -1, long grams = 0)
     {
+        if (amount < 0 || from == to) throw new ArgumentException("Payment needs a nonnegative amount and distinct accounts.");
+        if (amount == 0) return;
+        if (!ValidFlow(reason, good, grams)) throw new ArgumentException("Payment has an invalid reason or goods quantity.");
+
+        var fromSector = SectorOf(from);
+        var toSector = SectorOf(to);
+        if (IsInternal(reason) && fromSector != toSector)
+            throw new ArgumentException("An escrow transfer must stay inside its owner's sector.");
+
+        journalIndex ??= State.JournalToday.Select((line, i) => (line, i))
+            .ToDictionary(x => (x.line.From, x.line.To, x.line.Reason, x.line.Good), x => x.i);
+        var key = (from, to, reason, good);
+        bool exists = journalIndex.TryGetValue(key, out int index);
+        var line = exists ? State.JournalToday[index] : new JournalLine
+        { From = from, To = to, FromSector = fromSector, ToSector = toSector, Reason = reason, Good = good };
+        if (line.FromSector != fromSector || line.ToSector != toSector)
+            throw new InvalidOperationException("Account sector changed during the journal day.");
+        var updated = line with { Amount = checked(line.Amount + amount), Grams = checked(line.Grams + grams) };
+
+        var history = State.PaymentHistory!;
+        long nextId = checked(history.NextId + 1);
+        var payment = new CashPayment(history.NextId, Hour, State.OpenJournalDay, from, to, fromSector, toSector,
+            reason, amount, good < 0 ? null : Config.Goods[good].Id, grams);
+        CashPayment? evicted = history.Entries.Count >= Config.Finance.PaymentHistoryLimit ? history.Entries.Peek() : null;
+        (long From, long To) checkpoint = evicted is null ? default : AfterPayment(history.Opening, evicted);
+
         State.Ledger.Transfer(from, to, amount);
-        Record(from, to, amount, reason, good, grams);
+        if (exists) State.JournalToday[index] = updated;
+        else
+        {
+            journalIndex.Add(key, State.JournalToday.Count);
+            State.JournalToday.Add(updated);
+        }
+        if (evicted is not null)
+        {
+            SetBalance(history.Opening, evicted.From, checkpoint.From);
+            SetBalance(history.Opening, evicted.To, checkpoint.To);
+            history.Entries.Dequeue();
+        }
+        history.Entries.Enqueue(payment);
+        history.NextId = nextId;
     }
 
     /// <summary>Pays at most what the payer holds; returns the amount actually paid.</summary>
     private long PayUpTo(long from, long to, long amount, MoneyReason reason)
     {
-        long paid = State.Ledger.TransferUpTo(from, to, amount);
-        Record(from, to, paid, reason, -1, 0);
+        ArgumentOutOfRangeException.ThrowIfNegative(amount);
+        long paid = from == Ledger.Galaxy ? amount : Math.Min(amount, State.Ledger.Balance(from));
+        Pay(from, to, paid, reason);
         return paid;
-    }
-
-    private void Record(long from, long to, long amount, MoneyReason reason, int good, long grams)
-    {
-        if (amount == 0) return;
-        journalIndex ??= State.JournalToday.ToDictionary(l => (l.From, l.To, l.Reason, l.Good));
-        var key = (from, to, reason, good);
-        if (!journalIndex.TryGetValue(key, out var line))
-        {
-            line = new JournalLine { From = from, To = to, FromSector = SectorOf(from), ToSector = SectorOf(to), Reason = reason, Good = good };
-            State.JournalToday.Add(line);
-            journalIndex[key] = line;
-        }
-        line.Amount = checked(line.Amount + amount);
-        line.Grams = checked(line.Grams + grams);
     }
 
     public MoneySector SectorOf(long account) => account switch
@@ -91,7 +116,7 @@ public sealed partial class ColonyWorld
         _ when Ledger.Kind(account) == 1 => (State.Enterprises.FirstOrDefault(e => e.Id == Ledger.Entity(account)) ??
             throw new InvalidOperationException($"Unknown enterprise account {account}.")).Owner == Owner.State
             ? MoneySector.StateEnterprises : MoneySector.PrivateEnterprises,
-        _ when Ledger.Kind(account) == 0 => MoneySector.Households,
+        _ when Ledger.Kind(account) == 0 && CityById(Ledger.Entity(account)) is not null => MoneySector.Households,
         _ => throw new InvalidOperationException($"Unknown account {account}.")
     };
 
@@ -112,30 +137,26 @@ public sealed partial class ColonyWorld
     /// <summary>Every account holds exactly its money at the start of the day plus what today's journal brought in, minus what it paid.</summary>
     private void CheckJournal()
     {
-        var expected = new Dictionary<long, long>(State.DayOpening);
-        foreach (var l in State.JournalToday)
-        {
-            expected[l.From] = checked(expected.GetValueOrDefault(l.From) - l.Amount);
-            expected[l.To] = checked(expected.GetValueOrDefault(l.To) + l.Amount);
-        }
-        foreach (var account in expected.Keys.Union(State.Ledger.Balances.Keys))
-            if (expected.GetValueOrDefault(account) != State.Ledger.Balance(account))
-                throw new InvalidOperationException($"Account {account}: money moved without a journal record.");
+        ValidateLines(State.JournalToday);
+        var expected = ApplyAggregates(State.DayOpening, State.JournalToday);
+        MatchBalances(expected, State.Ledger.Balances);
     }
 
     /// <summary>Closes the journal day at the end of the daily settlement; keeps the configured number of days.</summary>
     private void CloseJournalDay()
     {
         CheckJournal();
-        State.Journal.Add(new JournalDay(State.Hour / HoursPerDay, State.JournalToday.ToArray(), SectorBalances()));
+        State.Journal.Add(new JournalDay(State.OpenJournalDay, State.JournalToday.ToArray(), SectorBalances()));
+        State.OpenJournalDay = checked(State.OpenJournalDay + 1);
         State.JournalToday = [];
         journalIndex = null;
         while (State.Journal.Count > Config.Finance.JournalDays)
         {
+            State.JournalAccountBase = ApplyAggregates(State.JournalAccountBase!, State.Journal[0].Lines);
             State.JournalBase = State.Journal[0].SectorClosing;
             State.Journal.RemoveAt(0);
         }
-        State.DayOpening = new SortedDictionary<long, long>(State.Ledger.Balances);
+        State.DayOpening = BalanceCheckpoint(State.Ledger.Balances);
         financeView = null;
     }
 
@@ -153,8 +174,15 @@ public sealed partial class ColonyWorld
     /// <summary>Sector reports for the last closed day and for the whole kept journal.</summary>
     public FinanceView Finance()
     {
-        if (financeView is not null) return financeView;
-        financeView = State.Journal.Count == 0 ? new FinanceView(null, null) : new FinanceView(Period(State.Journal.Count - 1), Period(0));
+        if (financeView is not null && financeView.Payments.LastId == State.PaymentHistory!.NextId - 1) return financeView;
+        var yesterday = financeView?.Yesterday;
+        var window = financeView?.Window;
+        if (financeView is null && State.Journal.Count > 0)
+        {
+            yesterday = Period(State.Journal.Count - 1);
+            window = Period(0);
+        }
+        financeView = new FinanceView(yesterday, window, PaymentPicture());
         return financeView;
     }
 

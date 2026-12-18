@@ -111,8 +111,9 @@ public class AtlasTests
         static long Old(long id) => id>=0 ? id : (1+Ledger.Kind(id))*1_000_000+Ledger.Entity(id);
         s.Ledger.Balances=new(s.Ledger.Balances.ToDictionary(x=>Old(x.Key),x=>x.Value));
         s.DayOpening=new(s.DayOpening.ToDictionary(x=>Old(x.Key),x=>x.Value));
-        foreach(var l in s.JournalToday.Concat(s.Journal.SelectMany(j=>j.Lines)))
-        {l.From=Old(l.From);l.To=Old(l.To);}
+        static JournalLine OldLine(JournalLine line) => line with { From = Old(line.From), To = Old(line.To) };
+        s.JournalToday = s.JournalToday.Select(OldLine).ToList();
+        s.Journal = s.Journal.Select(day => day with { Lines = day.Lines.Select(OldLine).ToArray() }).ToList();
         s.Regions.Clear(); s.Neighbors.Clear(); s.GoodIds=[]; s.SchemaVersion=4;
         var migrated=ColonyWorld.Restore(w.Config,s);
         Assert.Single(migrated.State.Regions);

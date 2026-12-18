@@ -74,7 +74,11 @@ public sealed partial class ColonyWorld
     {
         ArgumentNullException.ThrowIfNull(config);
         ulong worldSeed = seed ?? config.Seed;
-        var state = new ColonyState { NaturalLandscape=config.NaturalLandscape,Seed = worldSeed, GoodIds = config.Goods.Select(g => g.Id).ToArray() };
+        var state = new ColonyState
+        {
+            NaturalLandscape = config.NaturalLandscape, Seed = worldSeed,
+            GoodIds = config.Goods.Select(g => g.Id).ToArray()
+        };
         var world = new ColonyWorld(config, state);
         world.InitializeArrays();
         var start = config.Start;
@@ -134,6 +138,10 @@ public sealed partial class ColonyWorld
         State.ExternalInflow = Goods(); State.Consumed = Goods(); State.Produced = Goods();
         State.StateIncomeLog = new long[Config.Society.InfluenceWindowDays];
         State.JournalBase = new long[SectorCount];
+        State.CatalogVersion = Config.Catalog.Version;
+        State.OpenJournalDay = 1;
+        State.JournalAccountBase = new();
+        State.PaymentHistory = new();
     }
 
     private void Inflow(long[] stock, int good, long grams)
@@ -389,9 +397,15 @@ public sealed partial class ColonyWorld
     /// <summary>Money sums to zero; every gram is accounted for as stock, cargo, held construction steel or recorded flow.</summary>
     public void CheckInvariants()
     {
-        if (State.Ledger.Sum() != 0) throw new InvalidOperationException("Money was created or destroyed.");
+        CheckBalances(State.Ledger.Balances);
         foreach (var (account, balance) in State.Ledger.Balances)
-            if (account != Ledger.Galaxy && balance < 0) throw new InvalidOperationException($"Account {account} is negative.");
+            if (balance != 0) _ = SectorOf(account);
+        if (State.Cities.Any(c => c.Stock.Any(v => v < 0) || c.InTransit.Any(v => v < 0)) ||
+            State.Enterprises.Any(e => e.Stock.Any(v => v < 0) || e.InTransit.Any(v => v < 0)) ||
+            State.Projects.Any(p => p.SteelDelivered < 0 || p.SteelInTransit < 0) ||
+            State.Shipments.Any(s => s.Grams <= 0 || s.Good < 0 || s.Good >= goodCount) ||
+            State.ExternalInflow.Any(v => v < 0) || State.Produced.Any(v => v < 0) || State.Consumed.Any(v => v < 0))
+            throw new InvalidOperationException("Invalid physical inventory, cargo or cumulative goods flow.");
         for (int g = 0; g < goodCount; g++)
         {
             long held = 0;
@@ -429,9 +443,20 @@ public sealed partial class ColonyWorld
 
     public static ColonyWorld Restore(ColonyConfig config, ColonyState state)
     {
+        ArgumentNullException.ThrowIfNull(config);
         ArgumentNullException.ThrowIfNull(state);
-        if (state.SchemaVersion is not (2 or 3 or 4 or 5)) throw new ArgumentException("Unsupported colony save version.");
+        config.Validate();
+        if (state.SchemaVersion is < 2 or > ColonyState.CurrentSchemaVersion)
+            throw new ArgumentException("Unsupported colony save version.");
+        if (state.Ledger is null || state.Ledger.Balances is null || state.DayOpening is null ||
+            state.JournalToday is null || state.Journal is null || state.JournalBase is null ||
+            state.JournalToday.Any(line => line is null) ||
+            state.Journal.Any(day => day is null || day.Lines is null || day.Lines.Any(line => line is null) || day.SectorClosing is null))
+            throw new ArgumentException("Missing accounting data in colony save.");
+        bool legacyAccounting = state.SchemaVersion < 6;
         bool legacy = state.SchemaVersion < 5;
+        if (!legacyAccounting && state.CatalogVersion != config.Catalog.Version)
+            throw new ArgumentException("Economic catalog version changed. A save migration is required.");
         if (legacy)
         {
             state.GoodIds = ["coal","iron","oil","copper","gold","tungsten","food","steel","fuel","goods","luxury"];
@@ -444,8 +469,9 @@ public sealed partial class ColonyWorld
             };
             state.Ledger.Balances = new(state.Ledger.Balances.ToDictionary(x => Upgrade(x.Key), x => x.Value));
             state.DayOpening = new(state.DayOpening.ToDictionary(x => Upgrade(x.Key), x => x.Value));
-            foreach (var line in state.JournalToday.Concat(state.Journal.SelectMany(d => d.Lines)))
-            { line.From = Upgrade(line.From); line.To = Upgrade(line.To); }
+            static JournalLine UpgradeLine(JournalLine line) => line with { From = Upgrade(line.From), To = Upgrade(line.To) };
+            state.JournalToday = state.JournalToday.Select(UpgradeLine).ToList();
+            state.Journal = state.Journal.Select(day => day with { Lines = day.Lines.Select(UpgradeLine).ToArray() }).ToList();
         }
         if (state.GoodIds == null || !state.GoodIds.SequenceEqual(config.Goods.Select(g => g.Id)))
             throw new ArgumentException("Состав или порядок товаров изменился. Нужна миграция сохранения.");
@@ -461,7 +487,6 @@ public sealed partial class ColonyWorld
                 state.Cities.All(c => c.RegionId != r.Id))) throw new ArgumentException("Повреждены сведения о регионах.");
         if (state.SchemaVersion == 2) world.MigrateFrom2();
         if (state.SchemaVersion == 3) world.MigrateFrom3();
-        state.SchemaVersion = 5;
         var so = config.Society;
         int width = CategoryCount * SourceCount;
         int n = config.Goods.Length;
@@ -473,9 +498,13 @@ public sealed partial class ColonyWorld
             state.Enterprises.Any(e => !world.types.ContainsKey(e.Type) || !Ok(e.Stock) || !Ok(e.Price) || !Ok(e.InTransit) || !Ok(e.UnmetToday)) ||
             state.StateIncomeLog.Length != so.InfluenceWindowDays || state.SocietyHistory.Any(d => d.Population.Length != CategoryCount || d.InfluencePermille.Length != CategoryCount) ||
             state.Cities.Any(c => c.RecentByDay.Length != so.StableAfterDays || c.CategoryIncomeToday.Length != width || c.IncomeLog.Length != width * so.InfluenceWindowDays) ||
-            state.JournalBase.Length != SectorCount || state.Journal.Count > config.Finance.JournalDays || state.Journal.Any(d => d.SectorClosing.Length != SectorCount))
+            state.JournalBase.Length != SectorCount || state.Journal.Count > config.Finance.JournalDays ||
+            state.Journal.Any(d => d is null || d.Lines is null || d.SectorClosing is null || d.SectorClosing.Length != SectorCount))
             throw new ArgumentException("Colony save does not match the current config.");
+        if (legacyAccounting) world.MigrateAccounting();
+        state.SchemaVersion = ColonyState.CurrentSchemaVersion;
         world.CheckInvariants();
+        world.CheckAccountingHistory();
         world.routes.Clear();
         return world;
     }

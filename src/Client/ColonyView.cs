@@ -45,7 +45,7 @@ public partial class ColonyView : Control
     private readonly List<Action<ColonySnapshot>> _stateActions = new();
     private SocietyBars _societyBars = null!;
     private SocietyHistory _societyHistory = null!;
-    private Label _financeHeader = null!, _financeDetail = null!;
+    private Label _financeHeader = null!, _financeDetail = null!, _financePayments = null!;
     private readonly Button[] _financeRows = new Button[ColonyWorld.SectorCount];
     private readonly Label[,] _financeCells = new Label[ColonyWorld.SectorCount, 3];
     private Button _financeYesterday = null!, _financeWindow = null!;
@@ -81,6 +81,7 @@ public partial class ColonyView : Control
     public Button FinanceWindowButton => _financeWindow;
     public int FinanceSector => _financeSector;
     public string FinanceDetailText => _financeDetail.Text;
+    public string FinancePaymentsText => _financePayments.Text;
     public string FinanceCell(MoneySector sector, int column) => _financeCells[(int)sector, column].Text;
     // The capital (or the first city) is the camera's home: the "focus" key returns here.
     public Vector3 HomeDirection => ToGodot((Latest.World.Cities.FirstOrDefault(c => c.Capital) ?? Latest.World.Cities[0]).Position);
@@ -210,7 +211,8 @@ public partial class ColonyView : Control
             $"{g.Name}: {g.MarketPrice} кр/т · продано {N(g.TradedYesterdayKg / 1000)} т" +
             (g.GalacticPrice is long gp ? $" · галактика {gp} кр/т" + (g.ImportedYesterdayKg > 0 ? $", ввезено {N(g.ImportedYesterdayKg / 1000)} т" : "") : ""))) +
             "\n\nЦены — средние по вчерашним сделкам. Галактика продаёт сырьё только тем, у кого оно на исходе; доставка " +
-            $"{Config.Galactic.DeliveryHours / 24} сут.");
+            $"{Config.Galactic.DeliveryHours / 24} сут.\n\nАктивных товаров: {Config.Goods.Length}. " +
+            $"Справочник будущих цепочек: {Config.Catalog.Goods.Length} товаров, {Config.Catalog.Services.Length} услуг.");
         AddStateTab(tabs, "Земля", s =>
         {
             int total = s.Basins.Sum(b => b.Cells.Length), sold = s.Plots.Count(p => p.Owner != SimOwner.State);
@@ -319,6 +321,8 @@ public partial class ColonyView : Control
         _financeRows[0].ButtonPressed = true;
         _financeDetail = Text();
         column.AddChild(_financeDetail);
+        _financePayments = Text();
+        column.AddChild(_financePayments);
         var note = Text("Суммы в кредитах. Перемещения между владельцем и его стройкой (резерв, доплата, возврат остатка) — " +
             "деньги того же владельца, в таблице не показаны. Внешний мир объединяет галактику и соседей. Его остаток отражает встречные потоки денег.");
         note.Theme = new Theme { DefaultFontSize = 11 };
@@ -331,6 +335,7 @@ public partial class ColonyView : Control
         int state = s.Enterprises.Count(e => e.Owner == SimOwner.State), privateCount = s.Enterprises.Length - state;
         _financeHeader.Text = $"Казна: {Cr(s.Treasury)} · частный капитал: {Cr(s.InvestorsCash)}\n" +
             $"Города: {s.Cities.Length} · предприятия: {state} гос., {privateCount} частн. · стройки: {s.Projects.Length}";
+        ShowPayments(s);
         var period = _financeWindow.ButtonPressed ? s.Finance.Window : s.Finance.Yesterday;
         for (int k = 0; k < ColonyWorld.SectorCount; k++)
         {
@@ -359,6 +364,38 @@ public partial class ColonyView : Control
         _financeDetail.Text = $"{SectorFull[_financeSector].ToUpperInvariant()} ({days})\n" +
             $"На начало: {Cr(v.Opening)} · на конец: {Cr(v.Closing)}\n\nПриход {Cr(v.In)}:\n{List(v.Incoming, "от")}\n\n" +
             $"Расход {Cr(v.Out)}:\n{List(v.Outgoing, "→")}";
+    }
+
+    private void ShowPayments(ColonySnapshot snapshot)
+    {
+        var history = snapshot.Finance.Payments;
+        var payments = history.BySector[_financeSector];
+        string Account(long account)
+        {
+            long id = Ledger.Entity(account);
+            return account switch
+            {
+                Ledger.Galaxy => "Внешний мир",
+                Ledger.Treasury => "Казна",
+                Ledger.Investors => "Частный капитал",
+                _ when Ledger.Kind(account) == 0 => snapshot.Cities.FirstOrDefault(c => c.Id == id) is { } city
+                    ? $"Жители «{city.Name}» #{id}" : $"Жители #{id}",
+                _ when Ledger.Kind(account) == 1 => snapshot.Enterprises.FirstOrDefault(e => e.Id == id) is { } enterprise
+                    ? $"{enterprise.Name} #{id}" : $"Предприятие #{id}",
+                _ => snapshot.Projects.FirstOrDefault(p => p.Id == id) is { } project
+                    ? $"Стройка «{project.Name}» #{id}" : $"Стройка #{id}"
+            };
+        }
+        string Exact(decimal value) => value.ToString("0.###", CultureInfo.GetCultureInfo("ru-RU"));
+        string Line(CashPayment payment)
+        {
+            string goods = payment.GoodId is { } good
+                ? $" · {Config.Goods.First(g => g.Id == good).Name}, {Exact(payment.Grams / 1000m)} кг" : "";
+            return $"#{payment.Id} · {payment.Hour} ч · {ReasonName(payment.Reason)}\n" +
+                $"{Account(payment.From)} → {Account(payment.To)}\n{Exact(payment.Amount / 1000m)} кр{goods}";
+        }
+        _financePayments.Text = $"ПОСЛЕДНИЕ ОПЕРАЦИИ · журнал хранит {history.RetainedCount} переводов\n" +
+            (payments.Length == 0 ? "Переводов по этому сектору пока нет." : string.Join("\n\n", payments.Select(Line)));
     }
 
     private static readonly string[] SourceNames = ["труд", "капитал", "должность", "выплаты казны"];

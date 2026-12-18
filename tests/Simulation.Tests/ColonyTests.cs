@@ -8,8 +8,10 @@ namespace Ultfront.Simulation.Tests;
 internal static class ColonyWorlds
 {
     private static readonly Lazy<string> Json = new(() => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "colony.json")));
+    private static readonly Lazy<string> Catalog = new(() => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "economy-catalog.json")));
     public static string ConfigJson => Json.Value;
-    public static ColonyConfig Config => ColonyConfig.Parse(Json.Value);
+    public static string CatalogJson => Catalog.Value;
+    public static ColonyConfig Config => ColonyConfig.Parse(Json.Value, Catalog.Value);
     public static ColonyWorld New(ulong? seed = null) => ColonyWorld.Create(Config with { NaturalLandscape = false }, seed); // Fixed dry starting scenario for economy fixtures.
 
     public static void Run(ColonyWorld world, int hours)
@@ -42,7 +44,7 @@ public sealed class ColonyConfigTests
     {
         var root = JsonNode.Parse(ColonyWorlds.ConfigJson)!.AsObject();
         edit(root);
-        Assert.Throws<ArgumentException>(() => ColonyConfig.Parse(root.ToJsonString()));
+        Assert.Throws<ArgumentException>(() => ColonyConfig.Parse(root.ToJsonString(), ColonyWorlds.CatalogJson));
     }
 
     [Fact] public void ShippedConfigIsValid() => Assert.Equal(11, ColonyWorlds.Config.Goods.Length);
@@ -177,7 +179,7 @@ public sealed class ColonyEconomyTests
         var world = ColonyWorlds.New();
         var city = world.Capital;
         long account = Ledger.CityAccount(city.Id);
-        world.Pay(account, Ledger.Galaxy, world.State.Ledger.Balance(account), MoneyReason.Import);
+        world.Pay(account, Ledger.Treasury, world.State.Ledger.Balance(account), MoneyReason.IncomeTax);
         int food = ColonyWorlds.Good(world, "food");
         // Remove household food from the economy as recorded consumption, keeping the goods balance exact.
         world.State.Consumed[food] += city.Stock[food];
@@ -186,7 +188,7 @@ public sealed class ColonyEconomyTests
         for (int h = 0; h < 6 * 24; h++)
         {
             world.AdvanceOneHour();
-            world.Pay(account, Ledger.Galaxy, world.State.Ledger.Balance(account), MoneyReason.Import);
+            world.Pay(account, Ledger.Treasury, world.State.Ledger.Balance(account), MoneyReason.IncomeTax);
             world.State.Consumed[food] += city.Stock[food];
             city.Stock[food] = 0;
             world.CheckInvariants();

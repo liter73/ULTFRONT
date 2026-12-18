@@ -83,7 +83,7 @@
     "ownersPerPrivateLevel": 10, "stableAfterDays": 30, "influenceWindowDays": 30,
     "influenceWeights": {"income": 1, "property": 1, "administration": 1}, "historyDays": 360
   },
-  "finance": {"journalDays": 30},
+  "finance": {"journalDays": 30, "paymentHistoryLimit": 8192},
   "galactic": {"deliveryHours": 120},
   "start": {
     "name": "Первая колония", "latitudeDeg": 27.5, "longitudeDeg": 23.0, "population": 3000, "householdCash": 20000, "treasury": 150000,

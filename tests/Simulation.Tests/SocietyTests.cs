@@ -15,7 +15,7 @@ public sealed class SocietyTests
     {
         var root = JsonNode.Parse(ColonyWorlds.ConfigJson)!.AsObject();
         edit(root);
-        return ColonyWorld.Create(ColonyConfig.Parse(root.ToJsonString()));
+        return ColonyWorld.Create(ColonyConfig.Parse(root.ToJsonString(), ColonyWorlds.CatalogJson));
     }
 
     /// <summary>
@@ -220,10 +220,10 @@ public sealed class SocietyTests
     {
         var root = JsonNode.Parse(ColonyWorlds.ConfigJson)!.AsObject();
         root["society"]!["stableAfterDays"] = 0;
-        Assert.Throws<ArgumentException>(() => ColonyConfig.Parse(root.ToJsonString()));
+        Assert.Throws<ArgumentException>(() => ColonyConfig.Parse(root.ToJsonString(), ColonyWorlds.CatalogJson));
         root = JsonNode.Parse(ColonyWorlds.ConfigJson)!.AsObject();
         root["society"]!["influenceWeights"] = new JsonObject { ["income"] = 0, ["property"] = 0, ["administration"] = 0 };
-        Assert.Throws<ArgumentException>(() => ColonyConfig.Parse(root.ToJsonString()));
+        Assert.Throws<ArgumentException>(() => ColonyConfig.Parse(root.ToJsonString(), ColonyWorlds.CatalogJson));
     }
 
     /// <summary>The same world written the way version 2 wrote it: no social groups, no history.</summary>
@@ -243,7 +243,7 @@ public sealed class SocietyTests
         var world = ColonyWorlds.New();
         ColonyWorlds.Run(world, 5 * 24 + 7);
         var restored = ColonyWorld.Restore(world.Config, AsVersion2(world));
-        Assert.Equal(5, restored.State.SchemaVersion);
+        Assert.Equal(ColonyState.CurrentSchemaVersion, restored.State.SchemaVersion);
         var m = restored.MeasureSociety();
         Assert.Equal(restored.State.Cities.Sum(c => c.Population), m.Population.Sum());
         Assert.Equal(restored.Capital.Employed, restored.Capital.StableWorkers);

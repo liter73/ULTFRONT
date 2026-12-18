@@ -49,22 +49,28 @@ public enum BuyerKind { City, Enterprise, Project, Foreign }
 public sealed class Ledger
 {
     public const long Galaxy = 1, Treasury = 2, Investors = 3;
+    public const string CurrencyCode = "CR";
     // Low two bits identify the owner. Negative values cannot overlap legacy or system accounts.
     public static long CityAccount(long city) => checked(-4 * city);
     public static long EnterpriseAccount(long enterprise) => checked(-4 * enterprise - 1);
     public static long ProjectAccount(long project) => checked(-4 * project - 2);
     public static long Entity(long account) => -(account / 4);
     public static long Kind(long account) => account < 0 ? -(account % 4) : -1;
+    internal static bool IsAccountId(long account) =>
+        account is Galaxy or Treasury or Investors || Kind(account) is >= 0 and <= 2 && Entity(account) > 0;
     public SortedDictionary<long, long> Balances { get; set; } = new();
 
     public long Balance(long account) => Balances.TryGetValue(account, out long value) ? value : 0;
     public void Transfer(long from, long to, long amount)
     {
-        if (amount < 0 || from == to) throw new ArgumentException("Transfer needs a nonnegative amount between two accounts.");
+        if (amount < 0 || from == to || !IsAccountId(from) || !IsAccountId(to))
+            throw new ArgumentException("Transfer needs a nonnegative amount between two valid accounts.");
         if (amount == 0) return;
         if (from != Galaxy && Balance(from) < amount) throw new InvalidOperationException($"Account {from} cannot pay {amount}.");
-        Balances[from] = checked(Balance(from) - amount);
-        Balances[to] = checked(Balance(to) + amount);
+        long fromBalance = checked(Balance(from) - amount);
+        long toBalance = checked(Balance(to) + amount);
+        Balances[from] = fromBalance;
+        Balances[to] = toBalance;
     }
     /// <summary>Pays at most what the account holds; returns the amount actually moved.</summary>
     public long TransferUpTo(long from, long to, long amount)
@@ -75,9 +81,9 @@ public sealed class Ledger
     }
     public long Sum()
     {
-        long sum = 0;
-        foreach (long value in Balances.Values) sum = checked(sum + value);
-        return sum;
+        Int128 sum = 0;
+        foreach (long value in Balances.Values) sum += value;
+        return checked((long)sum);
     }
 }
 
@@ -233,9 +239,12 @@ public sealed record ColonyEvent(long Hour, string Text);
 /// <summary>Complete mutable world state; serialized as-is for saves and state hashes.</summary>
 public sealed class ColonyState
 {
+    public const int CurrentSchemaVersion = 6;
     public FluidFrame? Environment { get; set; }
     public bool NaturalLandscape { get; set; }
-    public int SchemaVersion { get; set; } = 5;
+    public int SchemaVersion { get; set; } = CurrentSchemaVersion;
+    /// <summary>Zero identifies older saves written before the reference catalog was introduced.</summary>
+    public int CatalogVersion { get; set; }
     public string[] GoodIds { get; set; } = [];
     public ulong Seed { get; set; }
     public long Hour { get; set; }
@@ -283,6 +292,10 @@ public sealed class ColonyState
     public List<JournalDay> Journal { get; set; } = [];
     /// <summary>Money of each sector just before the oldest kept journal day.</summary>
     public long[] JournalBase { get; set; } = [];
+    /// <summary>Account checkpoint immediately before the oldest retained journal day; null in older saves.</summary>
+    public SortedDictionary<long, long>? JournalAccountBase { get; set; }
+    public long OpenJournalDay { get; set; }
+    public CashHistory? PaymentHistory { get; set; }
     /// <summary>Every account's money at the start of the open day.</summary>
     public SortedDictionary<long, long> DayOpening { get; set; } = new();
 }

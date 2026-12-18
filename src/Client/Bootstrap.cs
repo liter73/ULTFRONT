@@ -26,7 +26,8 @@ public partial class Bootstrap : Node3D
         Config = PrototypeConfig.Load();
         Controls = new CameraControls(_testing);
         // Colony simulation runs on its own worker; the view only reads snapshots and sends commands.
-        _colonyHost = new ColonyHost(ColonyConfig.Parse(Godot.FileAccess.GetFileAsString(ColonyView.ConfigPath)));
+        _colonyHost = new ColonyHost(ColonyConfig.Parse(Godot.FileAccess.GetFileAsString(ColonyView.ConfigPath),
+            Godot.FileAccess.GetFileAsString("res://config/economy-catalog.json")));
         Vector3 home = ColonyView.ToGodot(_colonyHost.Latest.World.Cities[0].Position);
         PrototypeWorld.Build(this, Config, home);
         Globe = new Globe(this, Config.Radius);

@@ -335,10 +335,17 @@ public partial class PrototypeChecks : Node
         Check(view.FinanceSector == (int)MoneySector.Government && view.FinanceDetailText.StartsWith("КАЗНА") &&
             view.FinanceDetailText.Contains("подоходный налог") && view.FinanceCell(MoneySector.Government, 0) != "—" &&
             view.SelectedKind == ColonyPick.None, "Click on a finance row shows where the treasury's money came from");
+        var exactPayment = view.Latest.World.Finance.Payments.BySector[(int)MoneySector.Government].FirstOrDefault();
+        Check(exactPayment is not null && exactPayment.Debit.Debit == exactPayment.Credit.Credit &&
+            view.FinancePaymentsText.Contains($"#{exactPayment.Id}") && view.FinancePaymentsText.Contains("Казна"),
+            "Finance detail shows the actual identified cash payment and its participants");
         await Screenshot("colony-finance");
         financeScroll.ScrollVertical = 260;
         await Frames(3);
         await Screenshot("colony-finance-detail");
+        financeScroll.ScrollVertical = (int)financeScroll.GetVScrollBar().MaxValue;
+        await Frames(3);
+        await Screenshot("colony-finance-payments");
         financeScroll.ScrollVertical = 0;
         await Frames(2);
         var month = view.FinanceWindowButton.GetGlobalRect();
