@@ -137,7 +137,7 @@ public partial class ColonyView
         var foreign=s.Atlas.Neighbors.FirstOrDefault(n=>p.AngleTo(n.Center)*s.PlanetRadiusKm<=n.Radius);
         string owner=land.Water ? "Акватория" : foreign?.Name ?? s.Atlas.Regions.FirstOrDefault(r=>r.Id==area?.RegionId)?.Name ?? "Вне границ";
         Title(_=>Globe.Names[(int)land.Zone]);
-        var page=Tab("Местность",snapshot=>{ var weather=snapshot.Atlas.Terrain.WeatherAt(p,snapshot.Hour); var air=snapshot.Environment.Columns[PlanetFluid.Grid.CellOf(p)];
+        var page=Tab("Местность",snapshot=>{ var weather=snapshot.Atlas.Terrain.WeatherAt(p,snapshot.Environment,snapshot.Hour); var air=snapshot.Environment.Columns[PlanetFluid.Grid.CellOf(p)];
             var live=snapshot.Atlas.Terrain.At(p,snapshot.Environment);
             var net=snapshot.Atlas.Terrain.Waterways;
             int id=net.Grid.CellOf(p);
@@ -146,7 +146,7 @@ public partial class ColonyView
                 : $"Подземный запас {net.Storage[id]:0} мм";
             if(!live.Water && river.Flow>0 && net.Mean[id]>=Drainage.MapThreshold)
                 water+=$"\nРека в районе · {river.Flow:0} м³/с\nШирина {river.Width:0} м · глубина {river.Depth:0.0} м\nСкорость {river.Speed:0.0} м/с · берег {river.Bank:0.0} м";
-            return $"{owner}\n{p.LatitudeDeg:0.00}° широты · {p.LongitudeDeg:0.00}° долготы\nВысота {land.Elevation} м\nСейчас {air.Air:0.0} °C · {weather.PressureHpa*air.PressurePa/snapshot.Atlas.Terrain.Climate.PressurePa:0} гПа\nОсадки {air.Rain:0.00} мм/ч · {weather.SolarWm2:0} Вт/м²\nЗа год {land.Celsius} °C · {land.AnnualRainMm:0} мм\nСток {land.RunoffMm:0} мм/год\nВетер {Math.Sqrt(air.East*air.East+air.North*air.North):0.0} м/с\n{water}\nСтоимость пути ×{land.Travel:0.##}\n\n{(land.Arable && foreign == null ? "Рельеф подходит для поселения." : "Основание поселения недоступно.")}"; });
+            return $"{owner}\n{p.LatitudeDeg:0.00}° широты · {p.LongitudeDeg:0.00}° долготы\nВысота {land.Elevation} м\nСейчас {weather.Celsius:0.0} °C · {weather.PressureHpa:0} гПа\nОсадки {weather.RainMmHour:0.00} мм/ч · {weather.SolarWm2:0} Вт/м²\nЗа год {land.Celsius} °C · {land.AnnualRainMm:0} мм\nСток {land.RunoffMm:0} мм/год\nВетер {weather.WindMs:0.0} м/с\n{water}\nСтоимость пути ×{land.Travel:0.##}\n\n{(land.Arable && foreign == null ? "Рельеф подходит для поселения." : "Основание поселения недоступно.")}"; });
         if(!land.Water && area!=null) page.AddChild(MakeButton("Управление регионом",()=>Select(ColonyPick.Area,area.CityId)));
         page.AddChild(MakeButton("Атлас планеты",OpenAtlas));
     }

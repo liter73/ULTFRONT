@@ -109,9 +109,12 @@ public sealed partial class ColonyWorld
                 double bearing = ring++ * 2.1 + .6;
                 var nearby = world.Plots.Select(p => world.Grid.Survey(p.Cell))
                     .Where(p => world.DistanceKm(p,capitalAt)<25).ToArray();
-                at = Enumerable.Range(0,32).Select(k => capitalAt.Offset(bearing+k*Math.Tau/32,16/world.RadiusKm))
-                    .Where(p => !world.SiteTaken(p))
-                    .OrderByDescending(p => nearby.All(q => world.DistanceKm(p,q)>=7)).First();
+                // The nearest ring of dry land, for farms and forestry the nearest that suits them when there is one.
+                var dry = Enumerable.Range(0,24).SelectMany(r => Enumerable.Range(0,32)
+                    .Select(k => capitalAt.Offset(bearing+k*Math.Tau/32,(16+4*r)/world.RadiusKm))
+                    .Where(p => !world.SiteTaken(p) && !world.Terrain.At(p,state.Environment!).Water)
+                    .OrderByDescending(p => nearby.All(q => world.DistanceKm(p,q)>=7)));
+                at = type.Renewable is { } rule && dry.Where(p => world.SuitableRenewable(p,rule)).Take(1).ToArray() is [var fit] ? fit : dry.First();
             }
             var e = world.AddEnterprise(type, Owner.State, capital.Id, at, cell);
             if (type.Site == EnterpriseSite.Basin) e.Level = config.Land.StartMineLevel;
@@ -506,6 +509,8 @@ public sealed partial class ColonyWorld
                 neighbor.Imported = new long[config.Goods.Length];
                 neighbor.Imported[config.GoodIndex("steel")] = checked(neighbor.ImportedKg * 1000);
             }
+        // Weather of the former climate model cannot be continued: the settled climate of the same season replaces it.
+        if (state.SchemaVersion < 12) state.Environment = null;
         if (state.GoodIds == null || !state.GoodIds.SequenceEqual(config.Goods.Select(g => g.Id)))
             throw new ArgumentException("Состав или порядок товаров изменился. Нужна миграция сохранения.");
         var world = new ColonyWorld(config, state);

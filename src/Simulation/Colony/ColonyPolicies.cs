@@ -264,6 +264,7 @@ public sealed partial class ColonyWorld
 
     private long PayCorruption()
     {
+        societyMeasure = null; // a measurement kept for the screen must not decide money
         long lost = State.StateIncomeToday * CorruptionPermille() / 1000;
         long taken = PayUpTo(Ledger.Treasury, Ledger.CityAccount(Capital.Id), lost, MoneyReason.Corruption);
         if (taken > 0)

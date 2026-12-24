@@ -119,7 +119,7 @@ public sealed class Drainage
             double snow=0,store=0,days=year/288,retained=Math.Exp(-days/90);
             double sum=0;
             Span<double> temperatures=stackalloc double[12];
-            for(int m=0;m<12;m++) temperatures[m]=land.Season(p,s.Celsius,m);
+            land.Seasons(p,s.Celsius,temperatures);
             for(int k=0;k<120;k++)
             {
                 double t=temperatures[k%12], liquid=s.RunoffMm/12;

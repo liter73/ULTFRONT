@@ -13,7 +13,7 @@ public sealed partial class Geography
         {
             if(network!=null) return network;
             if(Cache.Count>4) Cache.Clear();
-            return network=Cache.GetOrAdd((Seed,home,radius,Climate,natural),_=>new Lazy<Drainage>(()=>new Drainage(this))).Value;
+            return network=Cache.GetOrAdd(Key,_=>new Lazy<Drainage>(()=>new Drainage(this))).Value;
         }
     }
 
@@ -79,30 +79,6 @@ public sealed partial class Geography
             uplift+=35000*(1-2800.0/3300)*shortening/150*Math.Exp(-k*.6-separation*separation/(2*75*75));
         }
         return uplift;
-    }
-
-    internal double Season(Dir p,double mean,int month) =>
-        mean+.45*(Equilibrium(Daily(Climate,p.Y,Math.Tau*month/12))-Equilibrium(Flux(p.Y)));
-
-    public (double East,double North,double CurrentEast,double CurrentNorth,double AnomalyPa) Circulation(Dir p,long hour)
-    {
-        // Rotating, frictional slab driven by a moving pressure field.
-        double shift=hour*28.8/radius;
-        double Pressure(Dir q)
-        {
-            var r=new Dir(q.X*Math.Cos(shift)-q.Z*Math.Sin(shift),q.Y,q.Z*Math.Cos(shift)+q.X*Math.Sin(shift));
-            return Climate.PressurePa*.018*(Noise(r,radius/900,53)-Math.Cos(3*Math.PI*q.Y));
-        }
-        double delta=50/radius;
-        double Gradient(double bearing)=>(Pressure(p.Offset(bearing,delta))-Pressure(p.Offset(bearing+Math.PI,delta)))/100000;
-        double rho=Climate.PressurePa/(287.05*Math.Max(150,MeanTemperature(p.Y,0)+273.15));
-        double f=2*Math.Tau*p.Y/86400;
-        (double E,double N) Solve(double x,double y,double drag)=>
-            ((drag*x+f*y)/(drag*drag+f*f),(drag*y-f*x)/(drag*drag+f*f));
-        var wind=Solve(-Gradient(Math.PI/2)/rho,-Gradient(0)/rho,1.0/21600);
-        double stress=.0013*rho*Math.Sqrt(wind.E*wind.E+wind.N*wind.N)/(1025*40);
-        var ocean=Solve(stress*wind.E,stress*wind.N,1.0/86400);
-        return (wind.E,wind.N,ocean.E,ocean.N,Pressure(p));
     }
 
     public Dir LandingSite(Dir preferred)
