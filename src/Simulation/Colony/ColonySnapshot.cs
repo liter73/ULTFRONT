@@ -4,7 +4,7 @@ using System.Linq;
 
 namespace Ultfront.Simulation.Colony;
 
-public sealed record GoodView(string Id, string Name, GoodKind Kind, long BasePrice, long? GalacticPrice, long MarketPrice,
+public sealed record GoodView(string Id, string Name, GoodKind Kind, long? GalacticPrice, long MarketPrice,
     long TradedYesterdayKg, long ImportedYesterdayKg, ResourceGroup? Group);
 public sealed record NeedView(int Good, bool Basic, long RequiredKg, long ConsumedKg, int SatisfactionPermille, long StockKg, long PriceMilli);
 public sealed record CityView(long Id, string Name, Dir Position, bool Capital, long Population, int Tier, string TierName,
@@ -98,7 +98,7 @@ public sealed partial class ColonyWorld
     {
         var s = State;
         long Kg(long grams) => grams / ColonyConfig.GramsPerKg;
-        var goods = Config.Goods.Select((g, i) => new GoodView(g.Id, g.Name, g.Kind, g.BasePrice, g.GalacticPrice, s.MarketPrice[i],
+        var goods = Config.Goods.Select((g, i) => new GoodView(g.Id, g.Name, g.Kind, GalacticPrice(i), s.MarketPrice[i],
             Kg(s.TradedYesterday[i]), Kg(s.ImportedYesterday[i]), Config.Basins.FirstOrDefault(d => d.Good == g.Id)?.Group)).ToArray();
         var cities = s.Cities.Select(c => new CityView(c.Id, c.Name, c.Position, c.Id == Capital.Id, c.Population, c.Tier,
             Config.Tiers[c.Tier].Name, c.WellbeingPermille, c.LaborForce, c.Employed, s.Ledger.Balance(Ledger.CityAccount(c.Id)),

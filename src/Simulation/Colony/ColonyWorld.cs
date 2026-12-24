@@ -132,7 +132,8 @@ public sealed partial class ColonyWorld
 
     private void InitializeArrays()
     {
-        State.MarketPrice = Config.Goods.Select(g => g.BasePrice).ToArray();
+        State.MarketPrice = OpeningPrices(Config);
+        State.Shortage = Goods(); State.GalacticPressure = Goods();
         State.TradedToday = Goods(); State.TradedValueToday = Goods(); State.TradedYesterday = Goods();
         State.ImportedToday = Goods(); State.ImportedYesterday = Goods();
         State.ExternalInflow = Goods(); State.Consumed = Goods(); State.Produced = Goods();
@@ -152,7 +153,7 @@ public sealed partial class ColonyWorld
             Id = NextId(), Name = name, Position = at, Population = population, FoundedHour = State.Hour,
             Stock = Goods(), InTransit = Goods(), Planned = Goods(), ConsumeCarry = Goods(), RequiredToday = Goods(),
             ConsumedToday = Goods(), RequiredYesterday = Goods(), ConsumedYesterday = Goods(),
-            LastPrice = Config.Goods.Select(g => g.BasePrice).ToArray()
+            LastPrice = State.MarketPrice.ToArray()
         };
         InitSociety(city);
         State.Cities.Add(city);
@@ -166,9 +167,9 @@ public sealed partial class ColonyWorld
         {
             Id = NextId(), Type = type.Id, Owner = owner, CityId = cityId, Position = at, Cell = cell,
             Wage = Config.Market.StartWagePerHour, Stock = Goods(), InTransit = Goods(), Price = Goods(),
-            LastInputPrice = Config.Goods.Select(g => g.BasePrice).ToArray(), Status = EnterpriseStatus.NoWorkers, UnmetToday = Goods(), UnmetYesterday = Goods()
+            LastInputPrice = State.MarketPrice.ToArray(), Status = EnterpriseStatus.NoWorkers, UnmetToday = Goods(), UnmetYesterday = Goods()
         };
-        foreach (var output in type.Outputs) e.Price[Config.GoodIndex(output.Good)] = Config.Goods[Config.GoodIndex(output.Good)].BasePrice;
+        foreach (var output in type.Outputs) e.Price[Config.GoodIndex(output.Good)] = State.MarketPrice[Config.GoodIndex(output.Good)];
         InitializeRenewable(e, type);
         State.Enterprises.Add(e);
         return e;
@@ -287,7 +288,7 @@ public sealed partial class ColonyWorld
         long workCost, long workRecipient, long steelGrams, int hours, long workingCapital)
     {
         long ownerAccount = owner == Owner.State ? Ledger.Treasury : Ledger.Investors;
-        long steelPrice = Math.Max(State.MarketPrice[steel], Config.Goods[steel].BasePrice);
+        long steelPrice = State.MarketPrice[steel];
         long escrow = checked(Value(steelGrams, steelPrice) * 3 / 2 + workingCapital);
         long total = checked(workCost + escrow);
         if (State.Ledger.Balance(ownerAccount) < total)
@@ -478,6 +479,11 @@ public sealed partial class ColonyWorld
             state.Journal = state.Journal.Select(day => day with { Lines = day.Lines.Select(UpgradeLine).ToArray() }).ToList();
         }
         if (legacyInventory) ExpandGoods(config, state);
+        if (state.SchemaVersion < 8 && state.GoodIds is not null)
+        {
+            state.Shortage = new long[state.GoodIds.Length];
+            state.GalacticPressure = new long[state.GoodIds.Length];
+        }
         if (state.GoodIds == null || !state.GoodIds.SequenceEqual(config.Goods.Select(g => g.Id)))
             throw new ArgumentException("Состав или порядок товаров изменился. Нужна миграция сохранения.");
         var world = new ColonyWorld(config, state);
@@ -496,7 +502,7 @@ public sealed partial class ColonyWorld
         int width = CategoryCount * SourceCount;
         int n = config.Goods.Length;
         bool Ok(long[] a) => a is not null && a.Length == n;
-        if (!Ok(state.MarketPrice) || !Ok(state.TradedToday) || !Ok(state.TradedValueToday) || !Ok(state.ImportedToday) ||
+        if (!Ok(state.MarketPrice) || !Ok(state.Shortage) || !Ok(state.GalacticPressure) || state.Emitted < 0 || state.Shortage.Any(v => v < 0) || state.GalacticPressure.Any(v => v < 0) || !Ok(state.TradedToday) || !Ok(state.TradedValueToday) || !Ok(state.ImportedToday) ||
             !Ok(state.Produced) || !Ok(state.Consumed) || !Ok(state.ExternalInflow) || state.Cities.Count == 0 ||
             state.Basins.Any(b => b.InitialGrams.Length != b.Cells.Length || b.RemainingGrams.Length != b.Cells.Length || b.Owners.Length != b.Cells.Length) ||
             state.Cities.Any(c => !Ok(c.Stock) || !Ok(c.InTransit) || !Ok(c.Planned) || !Ok(c.LastPrice)) ||

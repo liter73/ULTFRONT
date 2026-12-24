@@ -287,10 +287,10 @@ public sealed partial class ColonyWorld
 
     /// <summary>Money an investor needs to open a level-1 mine: the work, steel at the market with a margin, and its till.</summary>
     private long MineOutlay(EnterpriseType type) => checked(Credits(type.BuildCost) +
-        Value(Kg(type.BuildSteelKg), Math.Max(State.MarketPrice[steel], Config.Goods[steel].BasePrice)) * 3 / 2 + Credits(type.WorkingCapital));
+        Value(Kg(type.BuildSteelKg), State.MarketPrice[steel]) * 3 / 2 + Credits(type.WorkingCapital));
 
     private long UpgradeOutlay(EnterpriseType type) => checked(Credits(type.BuildCost) * Config.Land.UpgradeCostPermille / 1000 +
-        Value(Kg(type.BuildSteelKg) * Config.Land.UpgradeCostPermille / 1000, Math.Max(State.MarketPrice[steel], Config.Goods[steel].BasePrice)) * 3 / 2);
+        Value(Kg(type.BuildSteelKg) * Config.Land.UpgradeCostPermille / 1000, State.MarketPrice[steel]) * 3 / 2);
 
     /// <summary>Expected profit per day of one mine level at today's market price, haulage to the city and the wage paid there.</summary>
     private double LevelProfitPerDay(EnterpriseType type, Dir at, City city)
@@ -299,10 +299,10 @@ public sealed partial class ColonyWorld
         {
             double revenue = type.Outputs.Sum(o => (double)Value(Kg(o.Kg), State.MarketPrice[Config.GoodIndex(o.Good)]));
             double materials = type.Inputs.Sum(i => (double)Value(Kg(i.Kg), State.MarketPrice[Config.GoodIndex(i.Good)]));
-            return (revenue - materials - type.Workers * Config.Market.StartWagePerHour * type.CycleHours) * HoursPerDay / type.CycleHours;
+            return (revenue - materials - type.Workers * CityWage(city) * type.CycleHours) * HoursPerDay / type.CycleHours;
         }
         int good = Config.GoodIndex(type.Resource!);
-        long price = Math.Max(State.MarketPrice[good], Config.Goods[good].BasePrice);
+        long price = State.MarketPrice[good];
         double haul = RouteFor(at, city.Position).CostPerKg;
         return (type.Outputs[0].Kg * (price - haul) - type.Workers * CityWage(city)) * HoursPerDay;
     }
@@ -311,7 +311,7 @@ public sealed partial class ColonyWorld
     private long CityWage(City city)
     {
         long sum = 0, count = 0;
-        foreach (var e in State.Enterprises) if (e.CityId == city.Id) { sum += e.Wage; count++; }
+        foreach (var e in State.Enterprises) if (e.CityId == city.Id && !e.Suspended) { sum += e.Wage; count++; }
         return count == 0 ? Config.Market.StartWagePerHour : Math.Max(Config.Market.MinWagePerHour, sum / count);
     }
 
@@ -386,6 +386,13 @@ public sealed partial class ColonyWorld
         return result;
     }
 
+    /// <summary>Share of one more plant's capacity that today's unmet and imported demand would fill.</summary>
+    private double UnservedLoad(EnterpriseType type) => type.Outputs.Max(o =>
+    {
+        int g = Config.GoodIndex(o.Good);
+        return (State.Shortage[g] + State.ImportedYesterday[g]) / (double)(Kg(o.Kg) * HoursPerDay / type.CycleHours);
+    });
+
     /// <summary>
     /// Private capital works its own plots: it opens a mine on a free private plot, or expands a private mine that runs
     /// at full staff, whichever pays back sooner, if within the payback limit, labour is free and the money is there.
@@ -405,11 +412,14 @@ public sealed partial class ColonyWorld
         {
             var type = types[e.Type];
             var city = CityById(e.CityId)!;
-            long funding = Credits(type.WorkingCapital);
-            if (funding > capital || (e.Cell is int cell && Reserve(cell) == 0) || !Demand(type) ||
+            // Reopening takes two days of wages and materials. Without free capital residents put in up to a tenth of their savings.
+            long funding = checked((type.Workers * CityWage(city) + type.Inputs.Sum(i => Value(Kg(i.Kg), State.MarketPrice[Config.GoodIndex(i.Good)])) / type.CycleHours) * HoursPerDay * 2);
+            long household = Ledger.CityAccount(city.Id);
+            long source = capital >= funding ? Ledger.Investors : household;
+            if ((source == household && State.Ledger.Balance(household) / 10 < funding) || (e.Cell is int cell && Reserve(cell) == 0) || !Demand(type) ||
                 LevelProfitPerDay(type, e.Position, city) <= 0) continue;
-            Pay(Ledger.Investors, Ledger.EnterpriseAccount(e.Id), funding, MoneyReason.CapitalInjection);
-            e.Suspended = false; e.UnfundedDays = 0;
+            Pay(source, Ledger.EnterpriseAccount(e.Id), funding, MoneyReason.CapitalInjection);
+            e.Suspended = false; e.UnfundedDays = 0; e.Wage = CityWage(city);
             AllocateLabor(city);
             Log($"Частный капитал возобновляет работу «{type.Name}».");
             return;
@@ -436,7 +446,7 @@ public sealed partial class ColonyWorld
             if (e.Level >= type.MaxLevel || Unemployed(city) < type.Workers / 2) continue;
             if (State.Projects.Any(p => p.Kind == ProjectKind.Upgrade && p.EnterpriseId == e.Id)) continue;
             long cost = UpgradeOutlay(type);
-            double profit = LevelProfitPerDay(type, e.Position, city);
+            double profit = LevelProfitPerDay(type, e.Position, city) * (type.Site == EnterpriseSite.Basin ? 1 : Math.Min(1, UnservedLoad(type)));
             if (profit <= 0 || cost > capital || cost / profit >= bestPayback) continue;
             bestPayback = cost / profit;
             var target = e;
@@ -445,12 +455,15 @@ public sealed partial class ColonyWorld
         foreach (var type in Config.Enterprises.Where(t => t.Site == EnterpriseSite.NearCity && t.PrivateAllowed))
         {
             if (State.Projects.Any(p => p.Kind == ProjectKind.Enterprise && p.Type == type.Id)) continue;
-            if (!Demand(type)) continue;
+            // An idle plant of the same kind already can serve this demand.
+            if (State.Enterprises.Any(e => e.Type == type.Id && (e.Suspended || e.Status is EnterpriseStatus.Overstocked or EnterpriseStatus.NoInputs))) continue;
+            double load = UnservedLoad(type);
+            if (load <= 0) continue;
             foreach (var city in State.Cities)
             {
-                if (Unemployed(city) < type.Workers / 2 || State.Enterprises.Any(e => e.CityId == city.Id && e.Type == type.Id)) continue;
+                if (Unemployed(city) < type.Workers / 2) continue;
                 long cost = MineOutlay(type);
-                double profit = LevelProfitPerDay(type, city.Position, city);
+                double profit = LevelProfitPerDay(type, city.Position, city) * Math.Min(1, load);
                 if (profit <= 0 || cost > capital || cost / profit >= bestPayback) continue;
                 for (int i = 0; i < 16; i++)
                 {

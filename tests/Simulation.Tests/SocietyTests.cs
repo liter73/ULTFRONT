@@ -119,10 +119,11 @@ public sealed class SocietyTests
         Assert.True(world.SellPlot(ColonyWorlds.FreePlots(world, "coal", world.Capital.Position)[0].Cell).Ok);
         ColonyWorlds.TemptWithCoal(world);
         ColonyWorlds.Run(world, 8 * 24);
-        var mine = Assert.Single(world.State.Enterprises, e => e.Owner == Owner.Private);
+        Assert.Single(world.State.Enterprises, e => e.Owner == Owner.Private && e.Cell != null);
+        long levels = world.State.Enterprises.Where(e => e.Owner == Owner.Private).Sum(e => (long)e.Level);
         var m = world.MeasureSociety();
         Assert.Equal(0, before);
-        Assert.Equal(world.Config.Society.OwnersPerPrivateLevel * mine.Level, m.Population[Bourgeoisie]);
+        Assert.Equal(world.Config.Society.OwnersPerPrivateLevel * levels, m.Population[Bourgeoisie]);
         Assert.True(m.Channels[(int)InfluenceChannel.Property][Bourgeoisie] > 0);
         Assert.True(m.InfluencePermille[Bourgeoisie] > 0, "Private property gives its owners influence.");
     }
@@ -133,6 +134,9 @@ public sealed class SocietyTests
         var world = Still();
         int coal = ColonyWorlds.Good(world, "coal");
         var mine = world.State.Enterprises.Single(e => e.Type == "coal-mine");
+        // The mill has its own reserve, so writing off the mine's coal does not stop it for lack of materials.
+        var mill = world.State.Enterprises.Single(e => e.Type == "steel-mill");
+        foreach (string id in new[] { "coal", "iron" }) world.Inflow(mill.Stock, mill.Lots, ColonyWorlds.Good(world, id), 1_000_000_000);
         RunDays(world, 1);
         var start = world.MeasureSociety();
         // Unsold coal piles up: the mine lays its staff off at the next daily review.

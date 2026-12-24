@@ -11,7 +11,7 @@ public enum GoodKind { Resource, Food, Processed }
 public enum EnterpriseSite { Basin, NearCity }
 public enum ResourceGroup { Basic, Moderate, Rare }
 
-public sealed record GoodDefinition(string Id, string Name, GoodKind Kind, long BasePrice, long? GalacticPrice)
+public sealed record GoodDefinition(string Id, string Name, GoodKind Kind, long? GalacticPrice)
 {
     public int ShelfLifeHours { get; init; }
 }
@@ -42,8 +42,8 @@ public sealed record CityRules(long FoundCost, long FoundSteelKg, int FoundBuild
 public sealed record TransportRules(long OffroadPerTonneKm, long RoadPerTonneKm, double OffroadKmh, double RoadKmh,
     long RoadCapacityKgPerHour, long RoadCostPerKm, long RoadSteelKgPerKm, int RoadBuildHoursPer100Km, double SnapKm, double MaxRoadKm);
 public sealed record MarketRules(int PriceStepPermille, int TargetStockHours, int IdleStockHours, int MaxStockHours, int GalacticUrgencyHours, int FloorPermilleOfCost,
-    int CeilingMultipleOfBase, int InputStockHours, int HouseholdBufferHours, int WageStepPermille, long MinWagePerHour, long StartWagePerHour);
-public sealed record FiscalRules(int ProfitTaxPermille, int IncomeTaxPermille, int PublicSpendingPermille, int ReserveDays, int OwnerConsumptionPermille);
+    int InputStockHours, int HouseholdBufferHours, int WageStepPermille, long MinWagePerHour, long StartWagePerHour);
+public sealed record FiscalRules(int ProfitTaxPermille, int IncomeTaxPermille, int PublicSpendingPermille, int ReserveDays, int OwnerConsumptionPermille, int LivingMinimumPermille);
 public sealed record InvestorRules(long StartCapital, int MaxPaybackDays);
 /// <summary>How much each influence channel weighs in the overall influence share (relative weights, see docs/rules/society.md).</summary>
 public sealed record InfluenceWeights(int Income, int Property, int Administration);
@@ -56,7 +56,7 @@ public sealed record FinanceRules(int JournalDays)
 {
     public int PaymentHistoryLimit { get; init; } = 8192;
 }
-public sealed record GalacticRules(int DeliveryHours);
+public sealed record GalacticRules(int DeliveryHours, long DailyTurnover);
 public sealed record StartRules(string Name, double LatitudeDeg, double LongitudeDeg, long Population, long HouseholdCash,
     long Treasury, Flow[] Stock, string[] Enterprises);
 
@@ -124,8 +124,8 @@ public sealed record ColonyConfig(int SchemaVersion, string Units, ulong Seed, d
         Require(PlanetRadiusKm is >= 100 and <= 100_000, "planetRadiusKm must be within 100..100000.");
         Require(Goods is { Length: > 0 } && Goods.Select(g => g.Id).Distinct().Count() == Goods.Length, "goods must be unique.");
         foreach (var g in Goods)
-            Require(!string.IsNullOrWhiteSpace(g.Id) && !string.IsNullOrWhiteSpace(g.Name) && g.BasePrice > 0 &&
-                (g.GalacticPrice is null || g.GalacticPrice >= g.BasePrice) && g.ShelfLifeHours >= 0, $"good {g.Id}: invalid price or shelf life.");
+            Require(!string.IsNullOrWhiteSpace(g.Id) && !string.IsNullOrWhiteSpace(g.Name) &&
+                (g.GalacticPrice is null || g.GalacticPrice > 0) && g.ShelfLifeHours >= 0, $"good {g.Id}: invalid price or shelf life.");
         Require(Catalog is not null, "economic catalog is required.");
         Catalog.Validate(Goods);
         var goods = Goods.Select(g => g.Id).ToHashSet();
@@ -182,11 +182,11 @@ public sealed record ColonyConfig(int SchemaVersion, string Units, ulong Seed, d
             t.RoadBuildHoursPer100Km > 0 && t.SnapKm > 0 && t.MaxRoadKm > 1, "transport rules: roads must be cheaper and faster than off-road.");
         var m = Market;
         Require(m.PriceStepPermille is > 0 and <= 500 && m.TargetStockHours > 0 && m.IdleStockHours > m.TargetStockHours && m.MaxStockHours >= m.IdleStockHours && m.GalacticUrgencyHours > 0 &&
-            m.FloorPermilleOfCost is > 0 and <= 2000 && m.CeilingMultipleOfBase >= 1 && m.InputStockHours > 0 && m.HouseholdBufferHours >= 0 &&
+            m.FloorPermilleOfCost is > 0 and <= 2000 && m.InputStockHours > 0 && m.HouseholdBufferHours >= 0 &&
             m.WageStepPermille is > 0 and <= 500 && m.MinWagePerHour > 0 && m.StartWagePerHour >= m.MinWagePerHour, "market rules are out of range.");
         var f = Fiscal;
         Require(f.ProfitTaxPermille is >= 0 and <= 1000 && f.IncomeTaxPermille is >= 0 and <= 1000 && f.PublicSpendingPermille is >= 0 and <= 1000 &&
-            f.ReserveDays > 0 && f.OwnerConsumptionPermille is >= 0 and <= 1000, "fiscal rules are out of range.");
+            f.ReserveDays > 0 && f.OwnerConsumptionPermille is >= 0 and <= 1000 && f.LivingMinimumPermille is >= 0 and <= 1000, "fiscal rules are out of range.");
         var so = Society;
         Require(so.CapitalLeaders >= 1 && so.CityLeaders >= 1 && so.StateEnterpriseDirectors >= 0 && so.LeaderWageMultiple is >= 1 and <= 20 &&
             so.OwnersPerPrivateLevel >= 1 && so.StableAfterDays is >= 1 and <= 365 && so.InfluenceWindowDays is >= 1 and <= 365 &&
@@ -195,7 +195,7 @@ public sealed record ColonyConfig(int SchemaVersion, string Units, ulong Seed, d
             "society rules are out of range.");
         Require(Finance.JournalDays is >= 1 and <= 365 && Finance.PaymentHistoryLimit is >= 16 and <= 16384,
             "finance rules are out of range.");
-        Require(Investors.StartCapital >= 0 && Investors.MaxPaybackDays > 0 && Galactic.DeliveryHours >= 0, "investor and galactic rules are out of range.");
+        Require(Investors.StartCapital >= 0 && Investors.MaxPaybackDays > 0 && Galactic.DeliveryHours >= 0 && Galactic.DailyTurnover > 0, "investor and galactic rules are out of range.");
         var s = Start;
         Require(!string.IsNullOrWhiteSpace(s.Name) && s.LatitudeDeg is >= -90 and <= 90 && s.LongitudeDeg is >= -180 and <= 180 &&
             s.Population > 0 && s.HouseholdCash >= 0 && s.Treasury >= 0 && s.Stock.All(x => goods.Contains(x.Good) && x.Kg > 0) &&

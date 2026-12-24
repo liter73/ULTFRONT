@@ -169,6 +169,7 @@ public sealed class Enterprise
     public long SpoilageCostToday { get; set; }
     public long SpoilageCostYesterday { get; set; }
     public int UnfundedDays { get; set; }
+    public bool OwnerCoveredToday { get; set; }
     public ProductionRun? LastBatch { get; set; }
     public bool Suspended { get; set; }
     public long Id { get; set; }
@@ -263,7 +264,7 @@ public sealed record ColonyEvent(long Hour, string Text);
 /// <summary>Complete mutable world state; serialized as-is for saves and state hashes.</summary>
 public sealed class ColonyState
 {
-    public const int CurrentSchemaVersion = 7;
+    public const int CurrentSchemaVersion = 8;
     public FluidFrame? Environment { get; set; }
     public bool NaturalLandscape { get; set; }
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
@@ -271,6 +272,12 @@ public sealed class ColonyState
     public int CatalogVersion { get; set; }
     public long NextLotId { get; set; } = 1;
     public long[] Spoiled { get; set; } = [];
+    /// <summary>Unmet demand per good that buyers could pay for, grams per day.</summary>
+    public long[] Shortage { get; set; } = [];
+    /// <summary>How far the colony's purchases have pushed outside prices above their opening level, permille.</summary>
+    public long[] GalacticPressure { get; set; } = [];
+    /// <summary>Money issued to keep the living minimum paid when the treasury was empty; it cheapens the colony's credit abroad.</summary>
+    public long Emitted { get; set; }
     public string[] GoodIds { get; set; } = [];
     public ulong Seed { get; set; }
     public long Hour { get; set; }
