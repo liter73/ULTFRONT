@@ -112,7 +112,9 @@ public sealed class MoneyJournalTests
         ColonyWorlds.Run(world, 3 * 24);
         int permille = world.PolicyValue(PolicyKind.IncomeTax);
         var day = world.State.Journal[^1].Lines;
-        foreach (var e in world.State.Enterprises.Where(e => e.Workers > 0))
+        var employers = world.State.Enterprises.Where(e => day.Any(l => l.From == Ledger.EnterpriseAccount(e.Id) && l.Reason == MoneyReason.Wages)).ToArray();
+        Assert.True(employers.Length >= 4);
+        foreach (var e in employers)
         {
             long account = Ledger.EnterpriseAccount(e.Id);
             long net = day.Where(l => l.From == account && l.Reason == MoneyReason.Wages).Sum(l => l.Amount);

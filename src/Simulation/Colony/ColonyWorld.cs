@@ -117,7 +117,7 @@ public sealed partial class ColonyWorld
                 at = type.Renewable is { } rule && dry.Where(p => world.SuitableRenewable(p,rule)).Take(1).ToArray() is [var fit] ? fit : dry.First();
             }
             var e = world.AddEnterprise(type, Owner.State, capital.Id, at, cell);
-            if (type.Site == EnterpriseSite.Basin) e.Level = config.Land.StartMineLevel;
+            if (type.Site == EnterpriseSite.Basin) { e.Level = config.Land.StartMineLevel; world.ExpectSales(e, 1, 1); }
             // Starting plants arrive with a day of raw materials so the first hour does not trigger imports.
             foreach (var input in type.Inputs) world.Inflow(e.Stock, e.Lots, config.GoodIndex(input.Good), Kg(input.Kg) * e.Level * HoursPerDay / type.CycleHours);
             world.Pay(Ledger.Galaxy, Ledger.EnterpriseAccount(e.Id), Credits(type.WorkingCapital), MoneyReason.Endowment);
@@ -174,8 +174,10 @@ public sealed partial class ColonyWorld
         {
             Id = NextId(), Type = type.Id, Owner = owner, CityId = cityId, Position = at, Cell = cell,
             Wage = Config.Market.StartWagePerHour, Stock = Goods(), InTransit = Goods(), Price = Goods(),
-            LastInputPrice = State.MarketPrice.ToArray(), Status = EnterpriseStatus.NoWorkers, UnmetToday = Goods(), UnmetYesterday = Goods()
+            LastInputPrice = State.MarketPrice.ToArray(), Status = EnterpriseStatus.NoWorkers, UnmetToday = Goods(), UnmetYesterday = Goods(), SoldToday = Goods(), Orders = Goods(), UsualSales = Goods()
         };
+        // A new plant is staffed for the sales it was built for; real ones correct this within days.
+        ExpectSales(e, 1, 1);
         if (InCity(e)) e.Wage = CityWage(CityById(cityId)!);
         foreach (var output in type.Outputs) e.Price[Config.GoodIndex(output.Good)] = State.MarketPrice[Config.GoodIndex(output.Good)];
         InitializeRenewable(e, type);
@@ -505,6 +507,12 @@ public sealed partial class ColonyWorld
             }
         // Weather of the former climate model cannot be continued: the settled climate of the same season replaces it.
         if (state.SchemaVersion < 12) state.Environment = null;
+        // A law added since: the directors' right to invest starts at its usual setting.
+        if (state.SchemaVersion is >= 11 and < 13 && state.Policies.Length == config.Population.Policies.Length - 1)
+        {
+            state.Policies = [.. state.Policies, config.Population.Policies[^1].Default];
+            state.PolicyHour = [.. state.PolicyHour, -1];
+        }
         // Builders used to be paid in full on the first day, so nothing of the work cost is left on these sites.
         if (state.SchemaVersion < 13)
             foreach (var p in state.Projects)
@@ -515,6 +523,12 @@ public sealed partial class ColonyWorld
                     ProjectKind.Housing => config.Population.Housing.BuildHours,
                     _ => p.HoursLeft
                 });
+        foreach (var e in state.Enterprises)
+        {
+            if (e.SoldToday.Length == 0) e.SoldToday = new long[config.Goods.Length];
+            if (e.Orders.Length == 0) e.Orders = new long[config.Goods.Length];
+            if (e.UsualSales.Length == 0) e.UsualSales = new long[config.Goods.Length];
+        }
         if (state.GoodIds == null || !state.GoodIds.SequenceEqual(config.Goods.Select(g => g.Id)))
             throw new ArgumentException("Состав или порядок товаров изменился. Нужна миграция сохранения.");
         var world = new ColonyWorld(config, state);
@@ -541,7 +555,7 @@ public sealed partial class ColonyWorld
             state.Neighbors.Any(n => !Ok(n.Imported) || n.Imported.Any(v => v < 0) || n.PaidYesterday < 0) ||
             state.Cities.Any(c => !Ok(c.Stock) || !Ok(c.InTransit) || !Ok(c.Planned) || !Ok(c.LastPrice)) ||
             !world.PopulationFits() ||
-            state.Enterprises.Any(e => !world.types.ContainsKey(e.Type) || !Ok(e.Stock) || !Ok(e.Price) || !Ok(e.InTransit) || !Ok(e.UnmetToday)) ||
+            state.Enterprises.Any(e => !world.types.ContainsKey(e.Type) || !Ok(e.Stock) || !Ok(e.Price) || !Ok(e.InTransit) || !Ok(e.UnmetToday) || !Ok(e.SoldToday) || !Ok(e.Orders) || !Ok(e.UsualSales)) ||
             state.StateIncomeLog.Length != so.InfluenceWindowDays || state.SocietyHistory.Any(d => d.Population.Length != CategoryCount || d.InfluencePermille.Length != CategoryCount) ||
             state.Cities.Any(c => c.RecentByDay.Length != so.StableAfterDays || c.CategoryIncomeToday.Length != width || c.IncomeLog.Length != width * so.InfluenceWindowDays) ||
             state.JournalBase.Length != SectorCount || state.Journal.Count > config.Finance.JournalDays ||
@@ -550,6 +564,9 @@ public sealed partial class ColonyWorld
         if (legacyAccounting) world.MigrateAccounting();
         if (legacyInventory) world.MigrateInventory();
         if (legacyPopulation) foreach (var city in state.Cities) world.Regroup(city);
+        // Sales were not recorded: what the staff at hand can make is the best guess.
+        if (state.SchemaVersion < 13)
+            foreach (var e in state.Enterprises) if (!world.InCity(e)) world.ExpectSales(e, e.Workers, world.Capacity(e));
         state.SchemaVersion = ColonyState.CurrentSchemaVersion;
         world.CheckInvariants();
         world.CheckAccountingHistory();

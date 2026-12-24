@@ -44,7 +44,7 @@ public sealed partial class ColonyWorld
             if (InCity(e)) { OfferService(e, type, effective, paid, bill); continue; }
             e.WorkCarry = checked(e.WorkCarry + effective);
             e.WorkCostCarry = checked(e.WorkCostCarry + paid);
-            var status = e.Workers == 0 ? (Overstocked(e) ? EnterpriseStatus.Overstocked : Starved(e) ? EnterpriseStatus.NoInputs : EnterpriseStatus.NoWorkers) :
+            var status = e.Workers == 0 ? IdleReason(e) :
                 paid < bill ? EnterpriseStatus.NoCash : EnterpriseStatus.Working;
             long work = checked(type.Workers * type.CycleHours);
             if (e.ConditionPermille < 100) status = EnterpriseStatus.Maintenance;
@@ -172,6 +172,7 @@ public sealed partial class ColonyWorld
     private void RunDaily()
     {
         Maintain();
+        RememberSales();
         SettleFiscalDay();
         CloseRegions();
         AdjustPrices();
@@ -183,6 +184,7 @@ public sealed partial class ColonyWorld
         foreach (var city in State.Cities) AllocateLabor(city);
         UpdateMarketPrices();
         PlanHouseholds();
+        InvestStateProfits();
         InvestPrivately();
         InvestInServices();
         InvestInHousing();
@@ -192,6 +194,16 @@ public sealed partial class ColonyWorld
         CloseSocietyDay();
         RecordSociety();
         CloseJournalDay();
+    }
+
+    /// <summary>Wages and materials for the days an enterprise keeps in its till.</summary>
+    private long CashReserve(Enterprise e)
+    {
+        var type = types[e.Type];
+        long perDay = checked((type.Workers * e.Wage * HoursPerDay +
+            type.Inputs.Sum(i => Value(Kg(i.Kg), e.LastInputPrice[Config.GoodIndex(i.Good)])) * HoursPerDay / type.CycleHours) * e.Level);
+        if (InCity(e)) perDay = (long)((Int128)perDay * WantedWorkers(e) / Capacity(e));
+        return checked(perDay * Config.Fiscal.ReserveDays);
     }
 
     /// <summary>Profit tax on private firms, dividends above a cash reserve, then public spending of part of state income.</summary>
@@ -209,10 +221,7 @@ public sealed partial class ColonyWorld
                 tax = PayUpTo(account, Ledger.Treasury, profit * PolicyValue(PolicyKind.ProfitTax) / 1000, MoneyReason.ProfitTax);
                 State.StateIncomeToday += tax;
             }
-            long dailyCost = checked((type.Workers * e.Wage * HoursPerDay +
-                type.Inputs.Sum(i => Value(Kg(i.Kg), e.LastInputPrice[Config.GoodIndex(i.Good)])) * HoursPerDay / type.CycleHours) * e.Level);
-            if (InCity(e)) dailyCost = (long)((Int128)dailyCost * WantedWorkers(e) / Capacity(e));
-            long reserve = e.Closing ? 0 : checked(dailyCost * f.ReserveDays);
+            long reserve = e.Closing ? 0 : checked(CashReserve(e) + GrowthFund(e));
             long surplus = State.Ledger.Balance(account) - reserve;
             if (surplus > 0)
             {
@@ -224,9 +233,8 @@ public sealed partial class ColonyWorld
                 }
                 else
                 {
-                    // Capital keeps part of the profit for new projects; once its fund is full, owners spend the rest at home.
-                    long fund = Math.Max(0, Credits(Config.Investors.StartCapital) - State.Ledger.Balance(Ledger.Investors));
-                    long toOwners = Math.Max(dividend * f.OwnerConsumptionPermille / 1000, dividend - fund);
+                    // Capital keeps part of the profit for new projects; what they do not need, owners spend at home.
+                    long toOwners = Math.Max(dividend * f.OwnerConsumptionPermille / 1000, dividend - CapitalLacking());
                     Pay(account, Ledger.CityAccount(e.CityId), toOwners, MoneyReason.OwnerIncome);
                     var ownersCity = CityById(e.CityId)!;
                     ownersCity.IncomeToday += toOwners;
@@ -285,21 +293,25 @@ public sealed partial class ColonyWorld
 
     /// <summary>
     /// A guaranteed living minimum: where the families without a lasting job earned less today than the basic basket costs,
-    /// the treasury pays the difference, at the share the benefits law sets. An empty treasury issues new money for the
-    /// necessities, and imports become dearer in return (see GalacticPrice).
+    /// the treasury pays the difference, at the share the benefits law sets. A job without pay feeds nobody either: families that
+    /// work get help with necessities once both their pay and their savings fall short. An empty treasury issues new money for
+    /// the necessities, and imports become dearer in return (see GalacticPrice).
     /// </summary>
     private long PayUnemployed()
     {
         long paid = 0;
-        foreach (var city in State.Cities)
+        (FamilyGroup, SocialCategory)[] helped = [(FamilyGroup.Poor, SocialCategory.Precariat), (FamilyGroup.Working, SocialCategory.Proletariat)];
+        foreach (var (city, group, category) in State.Cities.SelectMany(c => helped.Select(h => (c, h.Item1, h.Item2))))
         {
-            var poor = city.Families[(int)FamilyGroup.Poor];
-            if (Unemployed(city) == 0 || poor.People == 0) continue;
-            var (basics, services) = LivingBasket(city, poor.People);
+            var family = city.Families[(int)group];
+            if (family.People == 0) continue;
+            bool jobless = group == FamilyGroup.Poor && Unemployed(city) > 0;
+            var (basics, services) = LivingBasket(city, family.People);
             int share = PolicyValue(PolicyKind.Benefits);
-            long due = Math.Max(0, (basics + services) * share / 1000 - poor.IncomeToday);
+            long own = family.IncomeToday + (jobless ? 0 : family.Cash);
+            long due = Math.Max(0, (jobless ? basics + services : basics) * share / 1000 - own);
             // Money is issued for the necessities only; services are supported while the treasury has something to pay with.
-            long missing = Math.Max(0, basics * Math.Min(1000, share) / 1000 - poor.IncomeToday) - State.Ledger.Balance(Ledger.Treasury);
+            long missing = Math.Max(0, basics * Math.Min(1000, share) / 1000 - own) - State.Ledger.Balance(Ledger.Treasury);
             if (missing > 0)
             {
                 Pay(Ledger.Galaxy, Ledger.Treasury, missing, MoneyReason.Emission);
@@ -307,7 +319,7 @@ public sealed partial class ColonyWorld
             }
             long moved = PayUpTo(Ledger.Treasury, Ledger.CityAccount(city.Id), due, MoneyReason.UnemploymentBenefit);
             var by = new long[CategoryCount];
-            by[(int)SocialCategory.Precariat] = moved;
+            by[(int)category] = moved;
             Receive(city, IncomeSource.Transfer, by);
             paid += moved;
         }
@@ -369,16 +381,60 @@ public sealed partial class ColonyWorld
         }
     }
 
+    private EnterpriseStatus IdleReason(Enterprise e) => StaffForSales(e) == 0 ? EnterpriseStatus.Overstocked :
+        Starved(e) ? EnterpriseStatus.NoInputs : PlannedStaff(e) == 0 ? EnterpriseStatus.NoCash : EnterpriseStatus.NoWorkers;
+
     private bool Starved(Enterprise e) => types[e.Type].Inputs.Any(i => e.Stock[Config.GoodIndex(i.Good)] < Kg(i.Kg));
 
-    /// <summary>An enterprise sitting on days of unsold output lays its staff off until stock runs down.</summary>
-    /// Once idle it waits until stock falls to half that level, so it does not flicker on and off.
-    private bool Overstocked(Enterprise e)
+    /// <summary>
+    /// Staff for the usual sales, plus what brings stock back to its target in a few days (production smoothing: Holt, Modigliani,
+    /// Muth and Simon, 1960). Orders already placed and not yet filled count as sales to make now.
+    /// </summary>
+    private long StaffForSales(Enterprise e)
     {
-        long hours = e.Status == EnterpriseStatus.Overstocked ? Config.Market.IdleStockHours / 2 : Config.Market.IdleStockHours;
+        var type = types[e.Type];
+        var m = Config.Market;
+        long capacity = Capacity(e), productivity = Productivity(CityById(e.CityId)!), staff = 0;
+        foreach (var output in type.Outputs)
+        {
+            int g = Config.GoodIndex(output.Good);
+            long hourly = HourlyOutput(e, g), perDay = Math.Max(1, (long)((Int128)hourly * HoursPerDay * productivity / 1000));
+            long make = checked(e.UsualSales[g] + e.UnmetYesterday[g] + e.Orders[g] + (hourly * m.TargetStockHours - e.Stock[g]) / m.StockCorrectionDays);
+            if (make > 0) staff = Math.Max(staff, make >= perDay ? capacity : (long)(((Int128)capacity * make + perDay - 1) / perDay));
+        }
+        return staff;
+    }
+
+    /// <summary>Staff for the sales, but no more people than the enterprise and its owner can pay for a day.</summary>
+    private long PlannedStaff(Enterprise e)
+    {
+        long staff = StaffForSales(e);
+        if (staff == 0) return 0;
+        long money = checked(State.Ledger.Balance(Ledger.EnterpriseAccount(e.Id)) + Math.Max(e.RevenueYesterday, e.RevenueToday) +
+            (e.Owner == Owner.State ? State.Ledger.Balance(Ledger.Treasury) + State.StateIncomeYesterday : State.Ledger.Balance(Ledger.Investors)));
+        return Math.Min(staff, money / (e.Wage * HoursPerDay));
+    }
+
+    /// <summary>Sets the usual sales to what this share of full staff makes in a day.</summary>
+    private void ExpectSales(Enterprise e, long part, long whole)
+    {
         foreach (var output in types[e.Type].Outputs)
-            if (e.Stock[Config.GoodIndex(output.Good)] >= Math.Max(1, Kg(output.Kg) * e.Level * hours / types[e.Type].CycleHours)) return true;
-        return false;
+        {
+            int g = Config.GoodIndex(output.Good);
+            e.UsualSales[g] = (long)((Int128)HourlyOutput(e, g) * HoursPerDay * part / whole);
+        }
+    }
+
+    /// <summary>Closes the day's sales and mixes them into the usual ones.</summary>
+    private void RememberSales()
+    {
+        int days = Config.Market.SalesMemoryDays;
+        foreach (var e in State.Enterprises)
+            for (int g = 0; g < goodCount; g++)
+            {
+                e.UsualSales[g] = (e.UsualSales[g] * (days - 1) + e.SoldToday[g]) / days;
+                e.SoldToday[g] = 0;
+            }
     }
 
     /// <summary>
@@ -395,11 +451,10 @@ public sealed partial class ColonyWorld
         long available = city.LaborForce - city.Leaders - city.Owners - PublicStaff(city), left = available;
         foreach (var e in State.Enterprises.Where(x => x.CityId == city.Id && !InCity(x)).OrderByDescending(x => Favored(x,priority)).ThenByDescending(x => x.Wage).ThenBy(x => x.Id))
         {
-            bool depleted = e.Cell is int cell && Reserve(cell) == 0, overstocked = !depleted && Overstocked(e);
+            bool depleted = e.Cell is int cell && Reserve(cell) == 0, overstocked = !depleted && StaffForSales(e) == 0;
             // Without materials for a single batch people are not kept waiting on wages; deliveries go on and work resumes with them.
             bool starved = Starved(e);
-            e.Workers = depleted || overstocked || starved || e.Suspended ? 0 : Math.Min(Capacity(e), left);
-            // Marked at once, so the next checks wait for stock to fall to half the idle level instead of rehiring the next day.
+            e.Workers = depleted || overstocked || starved || e.Suspended ? 0 : Math.Min(PlannedStaff(e), left);
             if (overstocked) e.Status = EnterpriseStatus.Overstocked;
             else if (starved && !e.Suspended) e.Status = EnterpriseStatus.NoInputs;
             left -= e.Workers;

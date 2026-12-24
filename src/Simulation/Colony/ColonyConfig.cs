@@ -49,7 +49,7 @@ public sealed record CityRules(long FoundCost, long FoundSteelKg, int FoundBuild
     int MaxDeclineBpPerDay, int GrowthThresholdPermille);
 public sealed record TransportRules(long OffroadPerTonneKm, long RoadPerTonneKm, double OffroadKmh, double RoadKmh,
     long RoadCapacityKgPerHour, long RoadCostPerKm, long RoadSteelKgPerKm, int RoadBuildHoursPer100Km, double SnapKm, double MaxRoadKm);
-public sealed record MarketRules(int PriceStepPermille, int TargetStockHours, int IdleStockHours, int MaxStockHours, int GalacticUrgencyHours, int FloorPermilleOfCost,
+public sealed record MarketRules(int PriceStepPermille, int TargetStockHours, int StockCorrectionDays, int SalesMemoryDays, int MaxStockHours, int GalacticUrgencyHours, int FloorPermilleOfCost,
     int InputStockHours, int HouseholdBufferHours, int WageStepPermille, long MinWagePerHour, long StartWagePerHour);
 public sealed record FiscalRules(int ReserveDays, int OwnerConsumptionPermille);
 public sealed record InvestorRules(long StartCapital, int MaxPaybackDays);
@@ -209,7 +209,7 @@ public sealed record ColonyConfig(int SchemaVersion, string Units, ulong Seed, d
             t.RoadKmh >= t.OffroadKmh && t.RoadCapacityKgPerHour > 0 && t.RoadCostPerKm >= 0 && t.RoadSteelKgPerKm >= 0 &&
             t.RoadBuildHoursPer100Km > 0 && t.SnapKm > 0 && t.MaxRoadKm > 1, "transport rules: roads must be cheaper and faster than off-road.");
         var m = Market;
-        Require(m.PriceStepPermille is > 0 and <= 500 && m.TargetStockHours > 0 && m.IdleStockHours > m.TargetStockHours && m.MaxStockHours >= m.IdleStockHours && m.GalacticUrgencyHours > 0 &&
+        Require(m.PriceStepPermille is > 0 and <= 500 && m.TargetStockHours > 0 && m.StockCorrectionDays > 0 && m.SalesMemoryDays > 0 && m.MaxStockHours >= m.TargetStockHours && m.GalacticUrgencyHours > 0 &&
             m.FloorPermilleOfCost is > 0 and <= 2000 && m.InputStockHours > 0 && m.HouseholdBufferHours >= 0 &&
             m.WageStepPermille is > 0 and <= 500 && m.MinWagePerHour > 0 && m.StartWagePerHour >= m.MinWagePerHour, "market rules are out of range.");
         var f = Fiscal;

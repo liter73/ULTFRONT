@@ -36,10 +36,15 @@ public sealed class PopulationTests
     public void FamiliesTogetherHoldExactlyTheMoneyFoodAndPeopleOfTheCity()
     {
         var world = ColonyWorlds.New();
-        for (int d = 0; d < 40; d++) { Days(world, 1); CheckPeople(world); }
         var families = world.Capital.Families;
+        var each = new long[families.Length];
+        for (int d = 0; d < 40; d++)
+        {
+            Days(world, 1); CheckPeople(world);
+            for (int f = 0; f < each.Length; f++) each[f] += families[f].IncomeYesterday / Math.Max(1, families[f].People);
+        }
         Assert.All(families, f => Assert.True(f.People > 0));
-        long Each(FamilyGroup g) => families[(int)g].IncomeYesterday / families[(int)g].People;
+        long Each(FamilyGroup g) => each[(int)g];
         Assert.True(Each(FamilyGroup.Wealthy) > Each(FamilyGroup.Working) && Each(FamilyGroup.Working) > Each(FamilyGroup.Poor), "Groups live on different incomes.");
     }
 

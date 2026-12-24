@@ -23,10 +23,10 @@ public sealed partial class ColonyWorld
     /// <summary>What one employee can serve in a day.</summary>
     private static long ServicePerWorkerDay(EnterpriseType type) => Kg(type.Outputs[0].Kg) * HoursPerDay / type.Workers;
 
-    /// <summary>Workers an enterprise wants now: all places in production; in services only as many as yesterday's customers need.</summary>
+    /// <summary>Workers an enterprise wants now: in services as many as yesterday's customers need, in production see <see cref="PlannedStaff"/>.</summary>
     private long WantedWorkers(Enterprise e)
     {
-        if (!InCity(e)) return Capacity(e);
+        if (!InCity(e)) return PlannedStaff(e);
         var type = types[e.Type];
         long perDay = ServicePerWorkerDay(type);
         long needed = (e.ProducedYesterday + e.UnmetYesterday[ServiceOf(type)] + perDay - 1) / perDay;

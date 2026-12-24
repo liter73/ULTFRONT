@@ -4,7 +4,7 @@ using System.Linq;
 namespace Ultfront.Simulation.Colony;
 
 /// <summary>What the government decides about people. Saves store the number: new kinds are appended at the end.</summary>
-public enum PolicyKind { IncomeTax, ProfitTax, SocialSpending, Benefits, MinimumWage, WorkDay, Migration, Education, Health, Order }
+public enum PolicyKind { IncomeTax, ProfitTax, SocialSpending, Benefits, MinimumWage, WorkDay, Migration, Education, Health, Order, StateInvestment }
 
 /// <summary>
 /// One law or public service with its possible levels. Values are permille, for Education, Health and Order they are staff

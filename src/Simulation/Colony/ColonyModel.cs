@@ -228,6 +228,11 @@ public sealed class Enterprise
     /// <summary>Grams buyers wanted from this seller today but could not get (it was their cheapest source).</summary>
     public long[] UnmetToday { get; set; } = [];
     public long[] UnmetYesterday { get; set; } = [];
+    public long[] SoldToday { get; set; } = [];
+    /// <summary>Its share of what plants and building sites had ordered but not received by the end of the day.</summary>
+    public long[] Orders { get; set; } = [];
+    /// <summary>Usual sales per day by good: the average its managers plan staff by.</summary>
+    public long[] UsualSales { get; set; } = [];
     public long ProducedToday { get; set; }
     public long ProducedYesterday { get; set; }
     public long RevenueToday { get; set; }
@@ -319,6 +324,8 @@ public sealed class ColonyState
     public long[] Shortage { get; set; } = [];
     /// <summary>How far the colony's purchases have pushed outside prices above their opening level, permille.</summary>
     public long[] GalacticPressure { get; set; } = [];
+    /// <summary>What the best project open to private capital costs; 0 when nothing is worth building.</summary>
+    public long CapitalGoal { get; set; }
     /// <summary>Money issued to keep the living minimum paid when the treasury was empty; it cheapens the colony's credit abroad.</summary>
     public long Emitted { get; set; }
     public string[] GoodIds { get; set; } = [];

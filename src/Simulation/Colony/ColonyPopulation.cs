@@ -228,8 +228,7 @@ public sealed partial class ColonyWorld
         State.StateIncomeToday += toState;
         Pay(account, Ledger.Investors, due - toState, MoneyReason.Rent);
         // Landlords live on part of the rent; what capital does not need for new projects they spend at home too.
-        long fund = Math.Max(0, Credits(Config.Investors.StartCapital) - State.Ledger.Balance(Ledger.Investors));
-        long toOwners = Math.Max((due - toState) * Config.Fiscal.OwnerConsumptionPermille / 1000, due - toState - fund);
+        long toOwners = Math.Max((due - toState) * Config.Fiscal.OwnerConsumptionPermille / 1000, due - toState - CapitalLacking());
         Pay(Ledger.Investors, account, toOwners, MoneyReason.OwnerIncome);
         city.IncomeToday += toOwners;
         Attribute(city, IncomeSource.Capital, toOwners);
@@ -269,8 +268,8 @@ public sealed partial class ColonyWorld
             if (State.Projects.Any(p => p.Kind == ProjectKind.Housing && p.CityId == city.Id && p.Owner == Owner.Private)) continue;
             long outlay = QuarterOutlay, income = Rules.Housing.Places * city.RentPerDay;
             if (outlay / Math.Max(1, income) >= Config.Investors.MaxPaybackDays) continue;
-            // Homes are built from what production does not need: half of the opening capital stays free for farms and plants.
-            long lacking = outlay + Credits(Config.Investors.StartCapital) / 2 - State.Ledger.Balance(Ledger.Investors), savings = Ledger.CityAccount(city.Id);
+            // Homes are built from what the best project in production does not need.
+            long lacking = checked(outlay + State.CapitalGoal) - State.Ledger.Balance(Ledger.Investors), savings = Ledger.CityAccount(city.Id);
             if (lacking > 0)
             {
                 lacking = Math.Min(lacking, outlay);

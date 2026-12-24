@@ -230,6 +230,7 @@ public sealed partial class ColonyWorld
         for (int g = 0; g < goodCount; g++)
         {
             if (IsService(g)) continue;
+            if (State.Hour % HoursPerDay == 0) foreach (var e in State.Enterprises) e.Orders[g] = 0;
             long? galactic = GalacticPrice(g);
             var sellers = State.Enterprises.Where(e => e.Price[g] > 0 && e.Stock[g] > 0).Select(e => new Seller(e)).ToList();
             if (g == steel) sellers.AddRange(State.Projects.Where(p => p.SaleEnds > 0 && p.SteelDelivered > 0).Select(p => new Seller(null, p)));
@@ -245,6 +246,7 @@ public sealed partial class ColonyWorld
             if (State.Hour % HoursPerDay != 0) continue;
             RecordShortage(g, buyers.Where(b => b.Kind == BuyerKind.City).Sum(b => b.Demand) * HoursPerDay / (HoursPerDay + Config.Market.HouseholdBufferHours) +
                 buyers.Where(b => b.Kind == BuyerKind.Enterprise).Sum(b => b.Demand) * HoursPerDay / (Config.Market.InputStockHours + leadHours));
+            ShareOrders(g, buyers.Where(b => b.Kind != BuyerKind.City).Sum(b => b.Demand));
             long shortfall = buyers.Where(b => b.Urgent).Sum(b => Math.Min(b.Demand, b.Missing));
             // A seller that ends the day sold out while buyers still wanted more is underpricing too, even if those buyers
             // had cargo on the way. This part applies only to importable goods and stops at the import price, which caps what
@@ -258,6 +260,14 @@ public sealed partial class ColonyWorld
                 e.UnmetToday[g] += shortfall + (soldOut && e.Price[g] < galactic ? backlog : 0);
             }
         }
+    }
+
+    /// <summary>Orders of plants and building sites nobody could fill today: producers share them by capacity and staff up for them.</summary>
+    private void ShareOrders(int g, long ordered)
+    {
+        var makers = ordered == 0 ? [] : State.Enterprises.Where(e => !e.Closing && !e.Suspended && HourlyOutput(e, g) > 0).ToArray();
+        long all = makers.Sum(e => HourlyOutput(e, g));
+        foreach (var e in makers) e.Orders[g] = (long)((Int128)ordered * HourlyOutput(e, g) / all);
     }
 
     private void CollectBuyers(int g, List<Buyer> buyers, int leadHours)
@@ -275,7 +285,7 @@ public sealed partial class ColonyWorld
                 type.Inputs.Where(i => Config.GoodIndex(i.Good) == g).Sum(i => (long)((Int128)Kg(i.Kg) * e.Level * WantedWorkers(e) / Capacity(e)) / type.CycleHours);
             long maintenance = g == steel ? MaintenanceNeed(e) : 0;
             long target = input * (Config.Market.InputStockHours + leadHours) + maintenance;
-            long want = target - e.Stock[g] - e.InTransit[g];
+            long want = Math.Max(target - e.Stock[g] - e.InTransit[g], leadHours > 0 || input == 0 ? 0 : UntilImportsArrive(e, g, input));
             if (want > 0) buyers.Add(new Buyer { Kind = BuyerKind.Enterprise, Id = e.Id, Position = e.Position, Account = Ledger.EnterpriseAccount(e.Id), Demand = want, Exclude = e.Id,
                 Missing = Math.Max(0, input * HoursPerDay + maintenance - e.Stock[g] - e.InTransit[g]),
                 Urgent = e.Stock[g] + e.InTransit[g] < input * (Config.Market.GalacticUrgencyHours + leadHours) + maintenance });
@@ -288,6 +298,18 @@ public sealed partial class ColonyWorld
                 if (want > 0) buyers.Add(new Buyer { Kind = BuyerKind.Project, Id = p.Id, Position = p.Position, Account = Ledger.ProjectAccount(p.Id), Demand = want,
                     Sponsor = p.Owner == Owner.State ? Ledger.Treasury : Ledger.Investors, Reserved = p.WorkCost - p.WorkPaid });
             }
+    }
+
+    /// <summary>
+    /// Imports on the way do not keep a plant running before they arrive: what it lacks to work until then, it buys nearby.
+    /// </summary>
+    private long UntilImportsArrive(Enterprise e, int g, long perHour)
+    {
+        if (e.InTransit[g] == 0) return 0;
+        var imports = State.Shipments.Where(s => s.Galactic && s.BuyerKind == BuyerKind.Enterprise && s.BuyerId == e.Id && s.Good == g).ToArray();
+        long near = e.Stock[g] + e.InTransit[g] - imports.Sum(s => s.Grams);
+        long next = imports.Where(s => s.ArriveHour > State.Hour + near / perHour).Select(s => s.ArriveHour - State.Hour).DefaultIfEmpty(0).Min();
+        return perHour * Math.Min(next, Config.Market.InputStockHours) - near;
     }
 
     private long NeedPerDay(City city, int g)
@@ -371,6 +393,7 @@ public sealed partial class ColonyWorld
                 cargo = TakeStock(firm.Stock, firm.Lots, g, grams);
                 firm.SoldCostToday += LotCost(cargo);
                 firm.RevenueToday += pay;
+                firm.SoldToday[g] = checked(firm.SoldToday[g] + grams);
             }
             else cargo = TakeSteel(seller.Site!, grams);
             haulers = CityById(seller.CityId)!;

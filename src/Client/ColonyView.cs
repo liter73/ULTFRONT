@@ -621,7 +621,7 @@ public partial class ColonyView : Control
                     $"Зарплата: {e.Wage * ColonyWorld.HoursPerDay / 1000.0:0.00} кр в сутки\n\nНанимает столько людей, сколько нужно вчерашним покупателям. Открывает и закрывает её частный капитал.";
             string level = e.MaxLevel > 1 ? $"\nУровень: {e.Level} из {e.MaxLevel}{(e.Upgrading ? " (идёт расширение)" : "")}" : "";
             return $"Владелец: {(e.Owner == SimOwner.State ? "государство" : "частный капитал")}\nСостояние: {StatusText(e.Status)}{level}\n" +
-                $"Рабочие: {N(e.Workers)} из {N(e.RequiredWorkers)} (город «{city}»)\nЗарплата: {e.Wage * ColonyWorld.HoursPerDay / 1000.0:0.00} кр в сутки{plot}\n" +
+                $"Рабочие: {N(e.Workers)}, мест {N(e.RequiredWorkers)}, для нынешних продаж нужно {N(e.WantedWorkers)} (город «{city}»)\nЗарплата: {e.Wage * ColonyWorld.HoursPerDay / 1000.0:0.00} кр в сутки{plot}\n" +
                 $"Оборудование: {e.ConditionPermille / 10.0:0.0}% · цикл {e.CycleHours} ч" +
                 (e.RenewableCapacityKg > 0 ? $"\nВозобновляемый запас: {N(e.RenewableKg)} / {N(e.RenewableCapacityKg)} кг" : "") + (e.Closing ? ClosingText(s, e) : "");
         });
@@ -659,7 +659,8 @@ public partial class ColonyView : Control
             return $"Касса: {Cr(e.Cash)}\n\nВчера:\n  выручка {Cr(e.RevenueYesterday)}\n  затраты {Cr(e.CostsYesterday)}\n" +
                 $"  себестоимость выпуска {Cr(e.ProductionCostYesterday)}\n  себестоимость продаж {Cr(e.SoldCostYesterday)}\n  простой {Cr(e.IdleCostYesterday)} · обслуживание {Cr(e.MaintenanceYesterday)}\n" +
                 $"  порча запасов {Cr(e.SpoilageCostYesterday)}\n  операционный результат {Cr(e.RevenueYesterday - e.SoldCostYesterday - e.IdleCostYesterday - e.MaintenanceYesterday - e.SpoilageCostYesterday)}\n" +
-                $"  налог на прибыль {Cr(e.TaxYesterday)}\n  поток после налога {Cr(net)}\n  перечислено {payout} {Cr(e.DividendYesterday)}\n\nЦель резерва зарплат {Cr(salary)}.";
+                $"  налог на прибыль {Cr(e.TaxYesterday)}\n  поток после налога {Cr(net)}\n  перечислено {payout} {Cr(e.DividendYesterday)}\n\nЦель резерва зарплат {Cr(salary)}." +
+                (e.GrowthFund > 0 ? $"\nДиректор копит прибыль на расширение: {Cr(e.GrowthFund)} сверх резерва." : "");
         });
         Tab("Товары", s =>
         {

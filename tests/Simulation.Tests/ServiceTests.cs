@@ -81,7 +81,11 @@ public sealed class ServiceTests
     {
         var world = ColonyWorlds.New();
         world.AdvanceHours(24 * 60);
-        var idle = world.State.Enterprises.First(e => e.Owner == Owner.State && e.Workers == 0);
+        var idle = world.State.Enterprises.First(e => e.Type == "steel-mill");
+        long before = idle.Workers;
+        Assert.True(before < world.TypeOf(idle).Workers * idle.Level);
+        // Orders for more steel than the mill can make.
+        idle.UsualSales[ColonyWorlds.Good(world, "steel")] *= 100;
         // Everybody without a job retires, so new production can only take its people from the services.
         var city = world.Capital;
         city.Elders += city.LaborForce - city.Employed - city.Leaders - city.Owners - city.Teachers - city.Medics - city.Police;
@@ -97,7 +101,7 @@ public sealed class ServiceTests
                 world.TakeStock(e.Stock, e.Lots, g, left); world.State.ExternalInflow[g] -= left;
             }
         world.AdvanceHours(24);
-        Assert.True(idle.Workers > 0);
+        Assert.True(idle.Workers > before);
         Assert.True(Firms(world).Sum(e => e.Workers) < serving);
     }
 
