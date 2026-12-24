@@ -248,14 +248,15 @@ public sealed partial class ColonyWorld
                     Urgent = city.Stock[g] + city.InTransit[g] < NeedPerDay(city, g) * (Config.Market.GalacticUrgencyHours + leadHours) / HoursPerDay });
         foreach (var e in State.Enterprises)
         {
-            if (e.Status is EnterpriseStatus.Depleted or EnterpriseStatus.Overstocked) continue;
-            foreach (var input in types[e.Type].Inputs)
-            {
-                if (Config.GoodIndex(input.Good) != g) continue;
-                long want = Kg(input.Kg) * e.Level * (Config.Market.InputStockHours + leadHours) - e.Stock[g] - e.InTransit[g];
-                if (want > 0) buyers.Add(new Buyer { Kind = BuyerKind.Enterprise, Id = e.Id, Position = e.Position, Account = Ledger.EnterpriseAccount(e.Id), Demand = want, Exclude = e.Id,
-                    Urgent = e.Stock[g] + e.InTransit[g] < Kg(input.Kg) * (Config.Market.GalacticUrgencyHours + leadHours) });
-            }
+            if (e.Suspended) continue;
+            var type = types[e.Type];
+            long input = e.Status is EnterpriseStatus.Depleted or EnterpriseStatus.Overstocked ? 0 :
+                type.Inputs.Where(i => Config.GoodIndex(i.Good) == g).Sum(i => Kg(i.Kg) * e.Level / type.CycleHours);
+            long maintenance = g == steel ? MaintenanceNeed(e) : 0;
+            long target = input * (Config.Market.InputStockHours + leadHours) + maintenance;
+            long want = target - e.Stock[g] - e.InTransit[g];
+            if (want > 0) buyers.Add(new Buyer { Kind = BuyerKind.Enterprise, Id = e.Id, Position = e.Position, Account = Ledger.EnterpriseAccount(e.Id), Demand = want, Exclude = e.Id,
+                Urgent = e.Stock[g] + e.InTransit[g] < input * (Config.Market.GalacticUrgencyHours + leadHours) + maintenance });
         }
         if (g == steel)
             foreach (var p in State.Projects)
@@ -326,9 +327,11 @@ public sealed partial class ColonyWorld
     private void Settle(int g, Buyer buyer, Enterprise? seller, Route route, long grams, long price, long pay, long fee)
     {
         City haulers;
+        List<StockLot> cargo;
         if (seller is null)
         {
             Pay(buyer.Account, Ledger.Galaxy, pay, MoneyReason.Import, g, grams);
+            cargo = [NewLot(g, grams, 0, 1000, pay)];
             State.ExternalInflow[g] = checked(State.ExternalInflow[g] + grams);
             State.ImportedToday[g] += grams;
             State.ImportSpendToday += pay;
@@ -336,8 +339,9 @@ public sealed partial class ColonyWorld
         }
         else
         {
-            seller.Stock[g] -= grams;
             Pay(buyer.Account, Ledger.EnterpriseAccount(seller.Id), pay, buyer.Kind == BuyerKind.Foreign ? MoneyReason.Export : MoneyReason.Sale, g, grams);
+            cargo = TakeStock(seller.Stock, seller.Lots, g, grams);
+            seller.SoldCostToday += LotCost(cargo);
             seller.RevenueToday += pay;
             haulers = CityById(seller.CityId)!;
         }
@@ -348,6 +352,7 @@ public sealed partial class ColonyWorld
             haulers.IncomeToday += fee;
             Attribute(haulers, IncomeSource.Labor, fee);
         }
+        Reprice(cargo, checked(pay + (buyer.Account != Ledger.CityAccount(haulers.Id) ? fee : 0)));
         foreach(var (road,hour) in Entries(route,seller is null))
             road.Entries[hour]=road.Entries.GetValueOrDefault(hour)+grams;
         long deliveredPerKg = (long)Math.Ceiling(price + route.CostPerKg);
@@ -379,7 +384,7 @@ public sealed partial class ColonyWorld
         State.TradedValueToday[g] = checked(State.TradedValueToday[g] + pay);
         State.Shipments.Add(new Shipment
         {
-            Id = NextId(), Good = g, Grams = grams, BuyerKind = buyer.Kind, BuyerId = buyer.Id,
+            Id = NextId(), Good = g, Grams = grams, Lots = cargo, BuyerKind = buyer.Kind, BuyerId = buyer.Id,
             DepartHour = State.Hour + (seller is null ? Config.Galactic.DeliveryHours : 0),
             Path = route.Legs,
             ArriveHour = State.Hour + route.Hours + (seller is null ? Config.Galactic.DeliveryHours : 0),
@@ -401,19 +406,25 @@ public sealed partial class ColonyWorld
                 case BuyerKind.City:
                 {
                     var c = CityById(s.BuyerId)!;
-                    c.InTransit[s.Good] -= s.Grams; c.Stock[s.Good] += s.Grams;
+                    c.InTransit[s.Good] -= s.Grams;
+                    foreach (var lot in s.Lots)
+                        if (Expired(lot, s.Good)) Spoil(s.Good, lot.Grams); else AddStock(c.Stock, c.Lots, s.Good, lot);
                     break;
                 }
                 case BuyerKind.Enterprise:
                 {
                     var e = State.Enterprises.First(x => x.Id == s.BuyerId);
-                    e.InTransit[s.Good] -= s.Grams; e.Stock[s.Good] += s.Grams;
+                    e.InTransit[s.Good] -= s.Grams;
+                    foreach (var lot in s.Lots)
+                        if (Expired(lot, s.Good)) { Spoil(s.Good, lot.Grams); e.SpoilageCostToday += lot.Cost; }
+                        else AddStock(e.Stock, e.Lots, s.Good, lot);
                     break;
                 }
                 case BuyerKind.Project:
                 {
                     var p = State.Projects.First(x => x.Id == s.BuyerId);
                     p.SteelInTransit -= s.Grams; p.SteelDelivered += s.Grams;
+                    p.Lots.AddRange(s.Lots);
                     break;
                 }
             }
@@ -428,7 +439,7 @@ public sealed partial class ColonyWorld
     private long HourlyOutput(Enterprise e, int good)
     {
         foreach (var output in types[e.Type].Outputs)
-            if (Config.GoodIndex(output.Good) == good) return Kg(output.Kg) * e.Level;
+            if (Config.GoodIndex(output.Good) == good) return Math.Max(1, Kg(output.Kg) * e.Level / types[e.Type].CycleHours);
         return 0;
     }
 }

@@ -40,7 +40,7 @@ public readonly record struct Dir(double X, double Y, double Z)
 }
 
 public enum Owner { State, Private }
-public enum EnterpriseStatus { Working, NoWorkers, NoInputs, NoCash, StorageFull, Depleted, Overstocked }
+public enum EnterpriseStatus { Working, NoWorkers, NoInputs, NoCash, StorageFull, Depleted, Overstocked, Maintenance, ResourceRecovering, Suspended }
 public enum ProjectKind { Enterprise, City, Road, Upgrade }
 public enum BuyerKind { City, Enterprise, Project, Foreign }
 
@@ -106,6 +106,7 @@ public sealed class Basin
 
 public sealed class City
 {
+    public List<StockLot> Lots { get; set; } = [];
     public long RegionId { get; set; }
     public long Id { get; set; }
     public string Name { get; set; } = "";
@@ -149,6 +150,27 @@ public sealed class City
 
 public sealed class Enterprise
 {
+    public List<StockLot> Lots { get; set; } = [];
+    public int ConditionPermille { get; set; } = 1000;
+    public long WearCarry { get; set; }
+    public long RenewableGrams { get; set; }
+    public long RenewableCapacity { get; set; }
+    public long WorkCostCarry { get; set; }
+    public long ProductionCostToday { get; set; }
+    public long ProductionCostYesterday { get; set; }
+    public long SoldCostToday { get; set; }
+    public long SoldCostYesterday { get; set; }
+    public long IdleCostToday { get; set; }
+    public long IdleCostYesterday { get; set; }
+    public long MaintenanceToday { get; set; }
+    public long MaintenanceYesterday { get; set; }
+    public long WasteToday { get; set; }
+    public long WasteYesterday { get; set; }
+    public long SpoilageCostToday { get; set; }
+    public long SpoilageCostYesterday { get; set; }
+    public int UnfundedDays { get; set; }
+    public ProductionRun? LastBatch { get; set; }
+    public bool Suspended { get; set; }
     public long Id { get; set; }
     public string Type { get; set; } = "";
     public Owner Owner { get; set; }
@@ -182,6 +204,7 @@ public sealed class Enterprise
 
 public sealed class Project
 {
+    public List<StockLot> Lots { get; set; } = [];
     public long Id { get; set; }
     public ProjectKind Kind { get; set; }
     public string Type { get; set; } = "";
@@ -220,6 +243,7 @@ public sealed record JourneyLeg(Dir From, Dir To, double Start, double End, long
 
 public sealed class Shipment
 {
+    public List<StockLot> Lots { get; set; } = [];
     public long Id { get; set; }
     public int Good { get; set; }
     public long Grams { get; set; }
@@ -239,12 +263,14 @@ public sealed record ColonyEvent(long Hour, string Text);
 /// <summary>Complete mutable world state; serialized as-is for saves and state hashes.</summary>
 public sealed class ColonyState
 {
-    public const int CurrentSchemaVersion = 6;
+    public const int CurrentSchemaVersion = 7;
     public FluidFrame? Environment { get; set; }
     public bool NaturalLandscape { get; set; }
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
     /// <summary>Zero identifies older saves written before the reference catalog was introduced.</summary>
     public int CatalogVersion { get; set; }
+    public long NextLotId { get; set; } = 1;
+    public long[] Spoiled { get; set; } = [];
     public string[] GoodIds { get; set; } = [];
     public ulong Seed { get; set; }
     public long Hour { get; set; }

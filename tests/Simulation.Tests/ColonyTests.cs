@@ -47,18 +47,18 @@ public sealed class ColonyConfigTests
         Assert.Throws<ArgumentException>(() => ColonyConfig.Parse(root.ToJsonString(), ColonyWorlds.CatalogJson));
     }
 
-    [Fact] public void ShippedConfigIsValid() => Assert.Equal(11, ColonyWorlds.Config.Goods.Length);
+    [Fact] public void ShippedConfigIsValid() => Assert.Equal(17, ColonyWorlds.Config.Goods.Length);
     [Fact] public void SixMineableResources() => Assert.Equal(6, ColonyWorlds.Config.Basins.Length);
     [Fact] public void GuaranteesCannotExceedTheBasinCount() => Rejects(o => o["basins"]![4]!["guaranteeCount"] = 2);
     [Fact] public void MinesNeedRoomForTheStartLevel() => Rejects(o => o["enterprises"]![1]!["maxLevel"] = 1);
-    [Fact] public void OnlyMinesHaveLevels() => Rejects(o => o["enterprises"]![0]!["maxLevel"] = 3);
+    [Fact] public void FactoriesNeedPositiveLevels() => Rejects(o => o["enterprises"]![0]!["maxLevel"] = 0);
     [Fact] public void BasinsSpanSeveralPlots() => Rejects(o => o["land"]!["sizes"]![0]!["minKm"] = 15);
     [Fact] public void MissingSectionIsRejected() => Rejects(o => o.Remove("market"));
     [Fact] public void UnknownFieldIsRejected() => Rejects(o => o["planetRadiusKmm"] = 5);
     [Fact] public void NumericEnumIsRejected() => Rejects(o => o["goods"]![0]!["kind"] = 0);
     [Fact] public void UnknownGoodInRecipeIsRejected() => Rejects(o => o["enterprises"]![7]!["inputs"]![0]!["good"] = "unobtainium");
     [Fact] public void RoadsMustBeCheaperThanOffroad() => Rejects(o => o["transport"]!["roadPerTonneKm"] = 1000);
-    [Fact] public void PrivateFactoriesAreNotAllowed() => Rejects(o => o["enterprises"]![7]!["privateAllowed"] = true);
+    [Fact] public void InvalidFactoryCycleIsRejected() => Rejects(o => o["enterprises"]![7]!["cycleHours"] = 0);
     [Fact] public void NormsNeedOneValuePerTier() => Rejects(o => o["needs"]![0]!["gramsPerCapitaDay"] = new JsonArray(1500, 1600));
 }
 
@@ -183,14 +183,14 @@ public sealed class ColonyEconomyTests
         int food = ColonyWorlds.Good(world, "food");
         // Remove household food from the economy as recorded consumption, keeping the goods balance exact.
         world.State.Consumed[food] += city.Stock[food];
-        city.Stock[food] = 0;
+        world.TakeStock(city.Stock, city.Lots, food, city.Stock[food]);
         // Wages still flow in, but tax them all away for the test by taking every hour's income.
         for (int h = 0; h < 6 * 24; h++)
         {
             world.AdvanceOneHour();
             world.Pay(account, Ledger.Treasury, world.State.Ledger.Balance(account), MoneyReason.IncomeTax);
             world.State.Consumed[food] += city.Stock[food];
-            city.Stock[food] = 0;
+            world.TakeStock(city.Stock, city.Lots, food, city.Stock[food]);
             world.CheckInvariants();
         }
         Assert.True(city.Population < 3000);
@@ -234,7 +234,7 @@ public sealed class ColonyEconomyTests
         mine.Price[coal] = world.Config.Goods[coal].GalacticPrice!.Value * 5;
         var city = world.Capital;
         world.State.Consumed[coal] += city.Stock[coal];
-        city.Stock[coal] = 0;
+        world.TakeStock(city.Stock, city.Lots, coal, city.Stock[coal]);
         long before = world.State.ExternalInflow[coal];
         ColonyWorlds.Run(world, 2);
         Assert.True(world.State.ExternalInflow[coal] > before, "An urgent buyer took the cheaper galactic coal over the overpriced mine.");

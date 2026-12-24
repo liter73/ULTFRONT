@@ -295,6 +295,12 @@ public sealed partial class ColonyWorld
     /// <summary>Expected profit per day of one mine level at today's market price, haulage to the city and the wage paid there.</summary>
     private double LevelProfitPerDay(EnterpriseType type, Dir at, City city)
     {
+        if (type.Site != EnterpriseSite.Basin)
+        {
+            double revenue = type.Outputs.Sum(o => (double)Value(Kg(o.Kg), State.MarketPrice[Config.GoodIndex(o.Good)]));
+            double materials = type.Inputs.Sum(i => (double)Value(Kg(i.Kg), State.MarketPrice[Config.GoodIndex(i.Good)]));
+            return (revenue - materials - type.Workers * Config.Market.StartWagePerHour * type.CycleHours) * HoursPerDay / type.CycleHours;
+        }
         int good = Config.GoodIndex(type.Resource!);
         long price = Math.Max(State.MarketPrice[good], Config.Goods[good].BasePrice);
         double haul = RouteFor(at, city.Position).CostPerKg;
@@ -388,6 +394,26 @@ public sealed partial class ColonyWorld
     private void InvestPrivately()
     {
         long capital = State.Ledger.Balance(Ledger.Investors);
+        bool Demand(EnterpriseType type) => type.Outputs.Any(o =>
+        {
+            int g = Config.GoodIndex(o.Good);
+            return State.Cities.Any(c => c.Planned[g] > c.InTransit[g]) ||
+                State.Enterprises.Any(e => e.UnmetYesterday[g] > 0 || (!e.Suspended &&
+                    types[e.Type].Inputs.Any(i => i.Good == o.Good && e.Stock[g] + e.InTransit[g] < Kg(i.Kg))));
+        });
+        foreach (var e in State.Enterprises.Where(e => e.Owner == Owner.Private && e.Suspended))
+        {
+            var type = types[e.Type];
+            var city = CityById(e.CityId)!;
+            long funding = Credits(type.WorkingCapital);
+            if (funding > capital || (e.Cell is int cell && Reserve(cell) == 0) || !Demand(type) ||
+                LevelProfitPerDay(type, e.Position, city) <= 0) continue;
+            Pay(Ledger.Investors, Ledger.EnterpriseAccount(e.Id), funding, MoneyReason.CapitalInjection);
+            e.Suspended = false; e.UnfundedDays = 0;
+            AllocateLabor(city);
+            Log($"Частный капитал возобновляет работу «{type.Name}».");
+            return;
+        }
         double bestPayback = Config.Investors.MaxPaybackDays;
         Action? best = null;
         foreach (var plot in State.Basins.SelectMany(b => b.Cells.Select((_, i) => new PlotRef(b, i))))
@@ -416,6 +442,42 @@ public sealed partial class ColonyWorld
             var target = e;
             best = () => UpgradeEnterprise(target);
         }
+        foreach (var type in Config.Enterprises.Where(t => t.Site == EnterpriseSite.NearCity && t.PrivateAllowed))
+        {
+            if (State.Projects.Any(p => p.Kind == ProjectKind.Enterprise && p.Type == type.Id)) continue;
+            if (!Demand(type)) continue;
+            foreach (var city in State.Cities)
+            {
+                if (Unemployed(city) < type.Workers / 2 || State.Enterprises.Any(e => e.CityId == city.Id && e.Type == type.Id)) continue;
+                long cost = MineOutlay(type);
+                double profit = LevelProfitPerDay(type, city.Position, city);
+                if (profit <= 0 || cost > capital || cost / profit >= bestPayback) continue;
+                for (int i = 0; i < 16; i++)
+                {
+                    Dir at = city.Position.Offset(i * Math.Tau / 16, 20 / RadiusKm);
+                    if (Foreign(at) || SiteTaken(at) || Terrain.At(at, State.Environment!).Water ||
+                        (type.Renewable is { } renewable && !SuitableRenewable(at, renewable))) continue;
+                    bestPayback = cost / profit;
+                    best = () => BuildEnterprise(type.Id, at, Owner.Private);
+                    break;
+                }
+            }
+        }
         best?.Invoke();
+    }
+
+    public CommandResult SetEnterpriseActive(long id, bool active)
+    {
+        var e = State.Enterprises.FirstOrDefault(e => e.Id == id);
+        if (e is null || e.Owner != Owner.State) return CommandResult.Fail("Управлять можно только государственным предприятием.");
+        e.Suspended = !active;
+        if (!active)
+        {
+            e.IdleCostToday += e.WorkCostCarry;
+            e.WorkCostCarry = 0; e.WorkCarry = 0;
+            e.Status = EnterpriseStatus.Suspended;
+        }
+        AllocateLabor(CityById(e.CityId)!);
+        return new(true, active ? "Работа возобновлена." : "Предприятие остановлено, склад сохранён.");
     }
 }

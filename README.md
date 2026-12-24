@@ -46,7 +46,7 @@ powershell.exe -NoProfile -File .\scripts\project.ps1 -Task Run
 
 ### Колония
 
-Игра начинается на паузе с одной колонии и четырёх государственных предприятий. Правила — [docs/rules/colony-economy.md](docs/rules/colony-economy.md), числа — [config/colony.json](config/colony.json). Целевая архитектура и план — [docs/economy/IMPLEMENTATION_PLAN.md](docs/economy/IMPLEMENTATION_PLAN.md). Проектный справочник из 110 товаров и 80 услуг — [config/economy-catalog.json](config/economy-catalog.json), активный рынок пока содержит 11 товаров.
+Игра начинается на паузе с одной колонии и четырёх государственных предприятий. Правила — [docs/rules/colony-economy.md](docs/rules/colony-economy.md), числа — [config/colony.json](config/colony.json). Целевая архитектура — [docs/economy/IMPLEMENTATION_PLAN.md](docs/economy/IMPLEMENTATION_PLAN.md). Справочник 110 товаров и 80 услуг хранится в [config/economy-catalog.json](config/economy-catalog.json), активны 17 товаров. Производственные цепочки, партии и эксплуатация описаны в [этапе 2](docs/economy/PHASE_02_PRODUCTION.md).
 
 - **Сверху** — день и час, пауза и скорости ×1/×4/×16/×64 (игровых часов в секунду), «+1ч» на паузе, казна, население, кнопки «Государство», сохранить и загрузить.
 - **«Государство»** — вкладки «Финансы» (приход, расход и итог каждого сектора экономики за вчера или 30 суток; по клику — откуда пришли и куда ушли деньги и последние точные платежи), «Рынок» (цены и ввоз из галактики), «Земля» (бассейны, проданные участки, деньги частного капитала)

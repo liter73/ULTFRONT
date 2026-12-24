@@ -138,7 +138,7 @@ public sealed class SocietyTests
         // Unsold coal piles up: the mine lays its staff off at the next daily review.
         var coalMine = world.Config.Enterprises.Single(t => t.Id == "coal-mine");
         long extra = coalMine.Outputs.Single().Kg * ColonyConfig.GramsPerKg * mine.Level * world.Config.Market.IdleStockHours * 2;
-        mine.Stock[coal] += extra; world.State.ExternalInflow[coal] += extra;
+        world.Inflow(mine.Stock, mine.Lots, coal, extra);
         RunDays(world, 1);
         var laidOff = world.MeasureSociety();
         var day = world.State.SocietyHistory[^1];
@@ -148,7 +148,7 @@ public sealed class SocietyTests
         Assert.Equal(start.Population[Precariat] + day.LostStable, laidOff.Population[Precariat]);
         // The coal is written off; the mine hires again and the new hires stay precarious for the stable period.
         long left = mine.Stock[coal];
-        mine.Stock[coal] = 0; world.State.ExternalInflow[coal] -= left;
+        world.TakeStock(mine.Stock, mine.Lots, coal, left); world.State.ExternalInflow[coal] -= left;
         RunDays(world, 1);
         long rehired = world.State.SocietyHistory[^1].Hired;
         Assert.Equal(day.LostStable, rehired);
@@ -180,7 +180,7 @@ public sealed class SocietyTests
             mine.Level * world.Config.Market.IdleStockHours;
         RunDays(world, 1);
         long add = idleLevel * 6 / 5 - mine.Stock[coal];
-        mine.Stock[coal] += add; world.State.ExternalInflow[coal] += add;
+        world.Inflow(mine.Stock, mine.Lots, coal, add);
         RunDays(world, 1);
         Assert.Equal(0, mine.Workers);
         // Sales take the stock under the idle level, but while it stays above half of it the mine stays idle.

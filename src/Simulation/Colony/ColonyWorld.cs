@@ -88,7 +88,7 @@ public sealed partial class ColonyWorld
         world.Pay(Ledger.Galaxy, Ledger.Treasury, Credits(start.Treasury), MoneyReason.Endowment);
         world.Pay(Ledger.Galaxy, Ledger.Investors, Credits(config.Investors.StartCapital), MoneyReason.Endowment);
         world.Pay(Ledger.Galaxy, Ledger.CityAccount(capital.Id), Credits(start.HouseholdCash), MoneyReason.Endowment);
-        foreach (var flow in start.Stock) world.Inflow(capital.Stock, config.GoodIndex(flow.Good), Kg(flow.Kg));
+        foreach (var flow in start.Stock) world.Inflow(capital.Stock, capital.Lots, config.GoodIndex(flow.Good), Kg(flow.Kg));
         int ring = 0;
         foreach (string typeId in start.Enterprises)
         {
@@ -114,7 +114,7 @@ public sealed partial class ColonyWorld
             var e = world.AddEnterprise(type, Owner.State, capital.Id, at, cell);
             if (type.Site == EnterpriseSite.Basin) e.Level = config.Land.StartMineLevel;
             // Starting plants arrive with a day of raw materials so the first hour does not trigger imports.
-            foreach (var input in type.Inputs) world.Inflow(e.Stock, config.GoodIndex(input.Good), Kg(input.Kg) * e.Level * HoursPerDay);
+            foreach (var input in type.Inputs) world.Inflow(e.Stock, e.Lots, config.GoodIndex(input.Good), Kg(input.Kg) * e.Level * HoursPerDay / type.CycleHours);
             world.Pay(Ledger.Galaxy, Ledger.EnterpriseAccount(e.Id), Credits(type.WorkingCapital), MoneyReason.Endowment);
         }
         world.InitNeighbors();
@@ -136,18 +136,13 @@ public sealed partial class ColonyWorld
         State.TradedToday = Goods(); State.TradedValueToday = Goods(); State.TradedYesterday = Goods();
         State.ImportedToday = Goods(); State.ImportedYesterday = Goods();
         State.ExternalInflow = Goods(); State.Consumed = Goods(); State.Produced = Goods();
+        State.Spoiled = Goods();
         State.StateIncomeLog = new long[Config.Society.InfluenceWindowDays];
         State.JournalBase = new long[SectorCount];
         State.CatalogVersion = Config.Catalog.Version;
         State.OpenJournalDay = 1;
         State.JournalAccountBase = new();
         State.PaymentHistory = new();
-    }
-
-    private void Inflow(long[] stock, int good, long grams)
-    {
-        stock[good] = checked(stock[good] + grams);
-        State.ExternalInflow[good] = checked(State.ExternalInflow[good] + grams);
     }
 
     private City AddCity(string name, Dir at, long population)
@@ -174,6 +169,7 @@ public sealed partial class ColonyWorld
             LastInputPrice = Config.Goods.Select(g => g.BasePrice).ToArray(), Status = EnterpriseStatus.NoWorkers, UnmetToday = Goods(), UnmetYesterday = Goods()
         };
         foreach (var output in type.Outputs) e.Price[Config.GoodIndex(output.Good)] = Config.Goods[Config.GoodIndex(output.Good)].BasePrice;
+        InitializeRenewable(e, type);
         State.Enterprises.Add(e);
         return e;
     }
@@ -226,7 +222,7 @@ public sealed partial class ColonyWorld
             cell = p.Cell;
 
         }
-        if (Foreign(at) || Terrain.At(at,State.Environment!).Water || (typeId == "farm" && !Terrain.At(at).Arable))
+        if (Foreign(at) || Terrain.At(at,State.Environment!).Water || (type.Renewable is not null && !SuitableRenewable(at, type.Renewable)))
             return CommandResult.Fail("На этой территории строить нельзя.");
         if (SiteTaken(at)) return CommandResult.Fail("Площадка занята. Отступите не менее 4 км от зданий и строек.");
         var city = NearestCity(at);
@@ -329,6 +325,7 @@ public sealed partial class ColonyWorld
         if(State.Hour%6==0) State.Environment=fluids.Step(State.Environment!,State.Hour);
         DeliverShipments();
         ProgressProjects();
+        if (Hour % 6 == 0) AgeInventories();
         Produce();
         TradeHour();
         Consume();
@@ -366,7 +363,7 @@ public sealed partial class ColonyWorld
                     var rules = Config.City;
                     var city = AddCity(p.Name, p.Position, rules.Colonists);
                     Pay(Ledger.Galaxy, Ledger.CityAccount(city.Id), Credits(checked(rules.Colonists * rules.ColonistCash)), MoneyReason.ColonistSavings);
-                    foreach (var flow in rules.ColonistStock) Inflow(city.Stock, Config.GoodIndex(flow.Good), Kg(flow.Kg));
+                    foreach (var flow in rules.ColonistStock) Inflow(city.Stock, city.Lots, Config.GoodIndex(flow.Good), Kg(flow.Kg));
                     Pay(account, ownerAccount, State.Ledger.Balance(account), MoneyReason.ConstructionRefund);
                     AllocateLabor(city);
                     PlanCity(city);
@@ -383,6 +380,7 @@ public sealed partial class ColonyWorld
                     Pay(account, ownerAccount, State.Ledger.Balance(account), MoneyReason.ConstructionRefund);
                     if (State.Enterprises.FirstOrDefault(x => x.Id == p.EnterpriseId) is not { } e) break;
                     e.Level++;
+                    if (types[e.Type].Renewable is { } renewable) e.RenewableCapacity = RenewableCapacity(e, renewable);
                     AllocateLabor(CityById(e.CityId)!);
                     Log($"Расширено: {types[e.Type].Name}, уровень {e.Level}.");
                     break;
@@ -404,7 +402,8 @@ public sealed partial class ColonyWorld
             State.Enterprises.Any(e => e.Stock.Any(v => v < 0) || e.InTransit.Any(v => v < 0)) ||
             State.Projects.Any(p => p.SteelDelivered < 0 || p.SteelInTransit < 0) ||
             State.Shipments.Any(s => s.Grams <= 0 || s.Good < 0 || s.Good >= goodCount) ||
-            State.ExternalInflow.Any(v => v < 0) || State.Produced.Any(v => v < 0) || State.Consumed.Any(v => v < 0))
+            State.ExternalInflow.Any(v => v < 0) || State.Produced.Any(v => v < 0) || State.Consumed.Any(v => v < 0) ||
+            State.Spoiled.Length != goodCount || State.Spoiled.Where((v, g) => v < 0 || v > State.Consumed[g]).Any())
             throw new InvalidOperationException("Invalid physical inventory, cargo or cumulative goods flow.");
         for (int g = 0; g < goodCount; g++)
         {
@@ -429,12 +428,16 @@ public sealed partial class ColonyWorld
         foreach (var e in State.Enterprises)
             if (e.Level < 1 || e.Level > types[e.Type].MaxLevel || (e.Cell is int c ? PlotAt(c) is null : types[e.Type].Site == EnterpriseSite.Basin))
                 throw new InvalidOperationException($"Enterprise {e.Id} has a bad level or plot.");
+            else if (e.ConditionPermille is < 0 or > 1000 || e.WearCarry is < 0 or >= 1000 ||
+                e.RenewableGrams < 0 || e.RenewableCapacity < e.RenewableGrams || e.WorkCarry < 0 || e.WorkCostCarry < 0)
+                throw new InvalidOperationException($"Enterprise {e.Id} has invalid productive capacity.");
         if (State.Enterprises.Where(e => e.Cell is not null).GroupBy(e => e.Cell).Any(g => g.Count() > 1))
             throw new InvalidOperationException("Two mines on one plot.");
         if (State.Roads.Any(r=>r.Entries.Any(e=>e.Key<=Hour || e.Value<=0 || e.Value>Config.Transport.RoadCapacityKgPerHour*1000)))
             throw new InvalidOperationException("Invalid road reservation.");
         CheckSociety();
         CheckJournal();
+        CheckLots();
     }
 
     public static JsonSerializerOptions SaveOptions() => new() { WriteIndented = false, IncludeFields = false };
@@ -454,12 +457,13 @@ public sealed partial class ColonyWorld
             state.Journal.Any(day => day is null || day.Lines is null || day.Lines.Any(line => line is null) || day.SectorClosing is null))
             throw new ArgumentException("Missing accounting data in colony save.");
         bool legacyAccounting = state.SchemaVersion < 6;
+        bool legacyInventory = state.SchemaVersion < 7;
         bool legacy = state.SchemaVersion < 5;
         if (!legacyAccounting && state.CatalogVersion != config.Catalog.Version)
             throw new ArgumentException("Economic catalog version changed. A save migration is required.");
         if (legacy)
         {
-            state.GoodIds = ["coal","iron","oil","copper","gold","tungsten","food","steel","fuel","goods","luxury"];
+            if (state.GoodIds.Length == 0) state.GoodIds = ["coal","iron","oil","copper","gold","tungsten","food","steel","fuel","goods","luxury"];
             static long Upgrade(long id) => id switch
             {
                 >= 3_000_000 => Ledger.ProjectAccount(id - 3_000_000),
@@ -473,6 +477,7 @@ public sealed partial class ColonyWorld
             state.JournalToday = state.JournalToday.Select(UpgradeLine).ToList();
             state.Journal = state.Journal.Select(day => day with { Lines = day.Lines.Select(UpgradeLine).ToArray() }).ToList();
         }
+        if (legacyInventory) ExpandGoods(config, state);
         if (state.GoodIds == null || !state.GoodIds.SequenceEqual(config.Goods.Select(g => g.Id)))
             throw new ArgumentException("Состав или порядок товаров изменился. Нужна миграция сохранения.");
         var world = new ColonyWorld(config, state);
@@ -502,6 +507,7 @@ public sealed partial class ColonyWorld
             state.Journal.Any(d => d is null || d.Lines is null || d.SectorClosing is null || d.SectorClosing.Length != SectorCount))
             throw new ArgumentException("Colony save does not match the current config.");
         if (legacyAccounting) world.MigrateAccounting();
+        if (legacyInventory) world.MigrateInventory();
         state.SchemaVersion = ColonyState.CurrentSchemaVersion;
         world.CheckInvariants();
         world.CheckAccountingHistory();
