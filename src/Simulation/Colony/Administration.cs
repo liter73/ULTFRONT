@@ -23,9 +23,14 @@ public sealed class Neighbor
     public int Capacity { get; set; }
     public bool Trade { get; set; }
     public long ImportedKg { get; set; }
+    /// <summary>Delivered grams per good.</summary>
+    public long[] Imported { get; set; } = [];
+    /// <summary>Paid for goods and delivery on the last closed day, milli-credits.</summary>
+    public long PaidYesterday { get; set; }
 }
 
-public sealed record NeighborView(string Name, Dir Center, int Population, double Radius, bool Trade, long ImportedKg);
+public sealed record NeighborView(string Name, Dir Center, int Population, double Radius, bool Trade, long ImportedKg,
+    long[] ImportedByGoodKg, long PaidYesterday, long DailyBudget);
 public sealed record RegionView(long Id, string Name, Priority Priority, int DailyAid, long PaidYesterday,
     long[] Cities, long Population, long Jobs, int Firms, long Cash, int Wellbeing);
 public sealed record District(long CityId, long RegionId, Dir Center, double Radius);
@@ -65,7 +70,7 @@ public sealed partial class ColonyWorld
                 if (!land.Arable || State.Neighbors.Any(n => DistanceKm(n.Center,site) < 510) ||
                     State.Cities.Any(c => DistanceKm(c.Position,site) < 410) ||
                     State.Projects.Any(p => DistanceKm(p.Position,site) < 310)) continue;
-                State.Neighbors.Add(new Neighbor { Name = name, Center = site, Population = 3700 + 500*State.Neighbors.Count,
+                State.Neighbors.Add(new Neighbor { Name = name, Center = site, Imported = Goods(), Population = 3700 + 500*State.Neighbors.Count,
                     Capacity = 5900 + land.Moisture*45 });
                 break;
             }
@@ -121,7 +126,7 @@ public sealed partial class ColonyWorld
     {
         if (index < 0 || index >= State.Neighbors.Count) return CommandResult.Fail("Государство не найдено.");
         State.Neighbors[index].Trade = enabled;
-        return new(true,enabled ? "Открыт экспорт излишков стали." : "Экспорт остановлен.");
+        return new(true,enabled ? "Открыт экспорт излишков." : "Экспорт остановлен.");
     }
 
     private void CloseRegions()
@@ -143,35 +148,6 @@ public sealed partial class ColonyWorld
         }
     }
 
-    private void SettleExports()
-    {
-        double neighborSteel = OpeningPrices(Config)[steel]*4.0;
-        foreach (var n in State.Neighbors)
-        {
-            // External states have an aggregate civilian economy. Only completed deliveries support growth.
-            int limit = n.Capacity + (int)Math.Min(2500,n.ImportedKg/50);
-            int next = n.Population + Math.Sign(limit-n.Population)*Math.Min(Math.Abs(limit-n.Population), Math.Max(1,n.Population/500));
-            if (!State.Cities.Any(c => DistanceKm(c.Position,n.Center) <= 135+10*(next/1000)+CityRadius(c))
-                && !State.Projects.Any(p => p.Kind == ProjectKind.City && DistanceKm(p.Position,n.Center) <= 285+10*(next/1000)))
-                n.Population = next;
-            if (!n.Trade) continue;
-            long quota = Kg(n.Population/10);
-            foreach (var e in State.Enterprises.Where(e => e.Price[steel] > 0))
-            {
-                long surplus = e.Stock[steel]-HourlyOutput(e,steel)*Config.Market.TargetStockHours;
-                if (surplus <= 0 || quota <= 0) continue;
-                var route = Usable(RouteFor(e.Position,n.Center), e.Position,n.Center);
-                // Neighbours spend a fixed sum per head on steel: past their own cost of making it far from ore, they buy less.
-                long demand = (long)(quota*Math.Min(1,neighborSteel/(e.Price[steel]+route.CostPerKg)));
-                long amount = Math.Min(Math.Min(demand,surplus),RoadRoom(route))/1000*1000;
-                if (amount <= 0) continue;
-                Settle(steel,new Buyer { Kind = BuyerKind.Foreign, Id = State.Neighbors.IndexOf(n), Position = n.Center,
-                    Account = Ledger.Galaxy, Demand = amount },e,route,amount,e.Price[steel],Value(amount,e.Price[steel]),TransportFee(amount,route));
-                quota -= amount;
-            }
-        }
-    }
-
     private double CityRadius(City c) => Math.Max(Config.City.CommuteKm+10,100+25*c.Tier);
     private Atlas AtlasView() => new(Terrain,
         State.Cities.Select(c => new District(c.Id,c.RegionId,c.Position,CityRadius(c))).ToArray(),
@@ -183,5 +159,6 @@ public sealed partial class ColonyWorld
                 members.Sum(c => State.Ledger.Balance(Ledger.CityAccount(c.Id))),
                 (int)(members.Sum(c => c.Population*c.WellbeingPermille)/Math.Max(1,population)));
         }).ToArray(),
-        State.Neighbors.Select(n => new NeighborView(n.Name,n.Center,n.Population,Reach(n),n.Trade,n.ImportedKg)).ToArray());
+        State.Neighbors.Select(n => new NeighborView(n.Name,n.Center,n.Population,Reach(n),n.Trade,n.ImportedKg,
+            n.Imported.Select(x => x / 1000).ToArray(),n.PaidYesterday,ForeignBudget(n))).ToArray());
 }

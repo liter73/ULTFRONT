@@ -108,6 +108,7 @@
   },
   "finance": {"journalDays": 30, "paymentHistoryLimit": 8192},
   "galactic": {"deliveryHours": 120, "dailyTurnover": 1000},
+  "neighbors": {"costPermille": 2500, "importBudgetPerHead": 80},
   "start": {
     "name": "Первая колония", "latitudeDeg": 27.5, "longitudeDeg": 23.0, "population": 3000, "householdCash": 20000, "treasury": 150000,
     "stock": [{"good": "food", "kg": 9000}, {"good": "coal", "kg": 15000}, {"good": "steel", "kg": 2000}, {"good": "fuel", "kg": 600}, {"good": "goods", "kg": 300}],

@@ -487,6 +487,13 @@ public sealed partial class ColonyWorld
             state.GalacticPressure = new long[state.GoodIds.Length];
         }
         if (state.SchemaVersion < 9) ExpandGoods(config, state);
+        // Before version 10 neighbours bought nothing but steel.
+        if (state.SchemaVersion < 10)
+            foreach (var neighbor in state.Neighbors)
+            {
+                neighbor.Imported = new long[config.Goods.Length];
+                neighbor.Imported[config.GoodIndex("steel")] = checked(neighbor.ImportedKg * 1000);
+            }
         if (state.GoodIds == null || !state.GoodIds.SequenceEqual(config.Goods.Select(g => g.Id)))
             throw new ArgumentException("Состав или порядок товаров изменился. Нужна миграция сохранения.");
         var world = new ColonyWorld(config, state);
@@ -508,6 +515,7 @@ public sealed partial class ColonyWorld
         if (!Ok(state.MarketPrice) || !Ok(state.Shortage) || !Ok(state.GalacticPressure) || state.Emitted < 0 || state.Shortage.Any(v => v < 0) || state.GalacticPressure.Any(v => v < 0) || !Ok(state.TradedToday) || !Ok(state.TradedValueToday) || !Ok(state.ImportedToday) ||
             !Ok(state.Produced) || !Ok(state.Consumed) || !Ok(state.ExternalInflow) || state.Cities.Count == 0 ||
             state.Basins.Any(b => b.InitialGrams.Length != b.Cells.Length || b.RemainingGrams.Length != b.Cells.Length || b.Owners.Length != b.Cells.Length) ||
+            state.Neighbors.Any(n => !Ok(n.Imported) || n.Imported.Any(v => v < 0) || n.PaidYesterday < 0) ||
             state.Cities.Any(c => !Ok(c.Stock) || !Ok(c.InTransit) || !Ok(c.Planned) || !Ok(c.LastPrice)) ||
             state.Enterprises.Any(e => !world.types.ContainsKey(e.Type) || !Ok(e.Stock) || !Ok(e.Price) || !Ok(e.InTransit) || !Ok(e.UnmetToday)) ||
             state.StateIncomeLog.Length != so.InfluenceWindowDays || state.SocietyHistory.Any(d => d.Population.Length != CategoryCount || d.InfluencePermille.Length != CategoryCount) ||

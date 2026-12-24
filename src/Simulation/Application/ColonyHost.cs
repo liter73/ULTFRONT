@@ -20,11 +20,11 @@ public sealed class ColonyHost : IDisposable
 {
     private const int MaxHoursPerTick = 64;
     private const int SaveFormat = 2;
-    private const string SaveModel = "colony-9", SaveContent = "colony-config-9";
-    /// <summary>Saves of models 2–7 still load; the world migrates accounting and inventories on restore.</summary>
+    private const string SaveModel = "colony-10", SaveContent = "colony-config-10";
+    /// <summary>Saves of models 2–9 still load; the world migrates accounting and inventories on restore.</summary>
     private static readonly SaveVersions[] Previous = [new(2, "colony-2", "colony-config-2"), new(2, "colony-3", "colony-config-3"),
         new(2, "colony-4", "colony-config-4"), new(2, "colony-5", "colony-config-5"), new(2, "colony-6", "colony-config-6"),
-        new(2, "colony-7", "colony-config-7"), new(2, "colony-8", "colony-config-8")];
+        new(2, "colony-7", "colony-config-7"), new(2, "colony-8", "colony-config-8"), new(2, "colony-9", "colony-config-9")];
     private readonly BlockingCollection<Action> mailbox = new(1024);
     private readonly Thread worker;
     private readonly object lifecycle = new();

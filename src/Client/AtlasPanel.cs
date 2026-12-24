@@ -59,7 +59,7 @@ public partial class ColonyView
             if (!_app.Globe.Examples.TryGetValue(b,out var location)) continue;
             env.AddChild(MakeButton(Globe.Names[(int)b],()=>{ SetLayer(1); FocusArea(location); }));
         }
-        var foreign = Tab("Соседи",_=>"Экспортируем только сталь сверх суточного запаса. До 100 г на жителя соседа в сутки. Слишком дорогие поставки не отправляются.");
+        var foreign = Tab("Соседи",_=>"Соседи покупают излишки сверх суточного запаса предприятий: сталь, топливо, товары, сырьё. Берут то, что с доставкой дешевле их собственных затрат, в пределах дневного бюджета. Магистраль в сторону соседа удешевляет доставку и открывает новые товары.");
         for(int i=0;i<world.Atlas.Neighbors.Length;i++)
         {
             int index=i;
@@ -73,7 +73,8 @@ public partial class ColonyView
             {
                 if (index >= s.Atlas.Neighbors.Length) return;
                 var neighbor=s.Atlas.Neighbors[index];
-                info.Text=$"{N(neighbor.Population)} чел. · район {neighbor.Radius:0} км\nПолучено стали {N(neighbor.ImportedKg)} кг";
+                info.Text=$"{N(neighbor.Population)} чел. · район {neighbor.Radius:0} км\nВчера потратили {Cr(neighbor.PaidYesterday)} из {Cr(neighbor.DailyBudget)} с доставкой\n" + (neighbor.ImportedKg == 0 ? "Пока ничего не получили." :
+                    "Получено: " + string.Join(", ", neighbor.ImportedByGoodKg.Select((kg,g)=>(kg,g)).Where(x=>x.kg>0).OrderByDescending(x=>x.kg).Select(x=>$"{s.Goods[x.g].Name.ToLowerInvariant()} {Mass(x.kg*1000)}")));
                 trade.Text=neighbor.Trade ? "Остановить экспорт" : "Открыть экспорт";
             }
             Update(world);
