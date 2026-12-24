@@ -40,8 +40,8 @@ public readonly record struct Dir(double X, double Y, double Z)
 }
 
 public enum Owner { State, Private }
-public enum EnterpriseStatus { Working, NoWorkers, NoInputs, NoCash, StorageFull, Depleted, Overstocked, Maintenance, ResourceRecovering, Suspended, Strike }
-public enum ProjectKind { Enterprise, City, Road, Upgrade, Housing }
+public enum EnterpriseStatus { Working, NoWorkers, NoInputs, NoCash, StorageFull, Depleted, Overstocked, Maintenance, ResourceRecovering, Suspended, Strike, Closing }
+public enum ProjectKind { Enterprise, City, Road, Upgrade, Housing, Demolition }
 public enum BuyerKind { City, Enterprise, Project, Foreign }
 
 /// <summary>Money accounts. Every transfer moves an amount between two accounts, so the sum of all balances
@@ -202,6 +202,10 @@ public sealed class Enterprise
     public bool OwnerCoveredToday { get; set; }
     public ProductionRun? LastBatch { get; set; }
     public bool Suspended { get; set; }
+    /// <summary>The state is pulling it down: it never works again, sells what it holds and disappears.</summary>
+    public bool Closing { get; set; }
+    /// <summary>Last hour of the sale after the building is down; 0 before that.</summary>
+    public long SaleEnds { get; set; }
     public long Id { get; set; }
     public string Type { get; set; } = "";
     public Owner Owner { get; set; }
@@ -252,6 +256,14 @@ public sealed class Project
     public long SteelDelivered { get; set; }
     public long SteelInTransit { get; set; }
     public int HoursLeft { get; set; }
+    public int HoursTotal { get; set; }
+    /// <summary>Price of the whole work; the builders get it hour by hour, so the unpaid rest is still on the site's account.</summary>
+    public long WorkCost { get; set; }
+    public long WorkPaid { get; set; }
+    /// <summary>The owner gave the project up: the site is taken apart and its steel sold.</summary>
+    public bool Cancelled { get; set; }
+    public long SalePrice { get; set; }
+    public long SaleEnds { get; set; }
 }
 
 public sealed class RoadNode
@@ -295,7 +307,7 @@ public sealed record ColonyEvent(long Hour, string Text);
 /// <summary>Complete mutable world state; serialized as-is for saves and state hashes.</summary>
 public sealed class ColonyState
 {
-    public const int CurrentSchemaVersion = 12;
+    public const int CurrentSchemaVersion = 13;
     public FluidFrame? Environment { get; set; }
     public bool NaturalLandscape { get; set; }
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;

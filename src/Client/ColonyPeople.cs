@@ -185,6 +185,9 @@ public partial class ColonyView
         column.AddChild(build);
         BuildHomes = build;
         _liveActions.Add(s => build.Text = $"Построить жилой квартал: {h.Places} мест, около {Cr(s.People.QuarterCost)}, {h.BuildHours / 24} сут");
+        // Quarters are built inside the city, so their sites have no icon of their own: the newest one is given up first.
+        column.AddChild(CancelButton("стройку квартала", s => s.Cities.FirstOrDefault(c => c.Id == id) is { } city
+            ? s.Projects.LastOrDefault(p => p.Kind == ProjectKind.Housing && p.Position == city.Position && CanGiveUp(p)) : null));
     }
 
     // ---------- The card of an open situation ----------

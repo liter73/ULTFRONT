@@ -1,0 +1,82 @@
+using System;
+using System.Linq;
+using Godot;
+using Ultfront.Simulation.Colony;
+using SimOwner = Ultfront.Simulation.Colony.Owner;
+
+namespace Ultfront.Client;
+
+/// <summary>Panels and buttons of construction sites: progress, giving a site up, pulling an enterprise down.</summary>
+public sealed partial class ColonyView
+{
+    /// <summary>The button that cancels the selected site or expansion, or pulls the selected enterprise down; scene checks press it.</summary>
+    public Button? GiveUpButton { get; private set; }
+
+    /// <summary>A button for a step that cannot be taken back: the first press asks, the second one acts. Leaving the button forgets the question.</summary>
+    private Button Confirmed(Func<ColonySnapshot, string?> text, string question, Action act, string tooltip)
+    {
+        bool asked = false;
+        Button button = null!;
+        void Show(ColonySnapshot s)
+        {
+            string? label = text(s);
+            button.Visible = label is not null;
+            button.Text = asked ? question : label ?? "";
+        }
+        button = MakeButton("", () =>
+        {
+            asked = !asked;
+            if (!asked) act();
+            Show(Latest.World);
+        }, tooltip, wrap: true);
+        button.MouseExited += () => { asked = false; Show(Latest.World); };
+        _liveActions.Add(Show);
+        return button;
+    }
+
+    private static bool CanGiveUp(ProjectView p) => p.Owner == SimOwner.State && !p.Cancelled && p.Kind != ProjectKind.Demolition;
+
+    private Button CancelButton(string what, Func<ColonySnapshot, ProjectView?> find) => Confirmed(
+        s => find(s) is { } p ? $"Отменить {what}: вернётся до {Cr(p.Cash)}" : null, "Точно отменить? Нажмите ещё раз",
+        () => { if (find(Latest.World) is { } p) Run(w => w.CancelProject(p.Id)); },
+        $"Неистраченные деньги вернутся в казну сразу. Сталь продаётся с площадки, пока не разойдётся, но не дольше {Config.Demolition.SaleDays} сут. " +
+        $"Из уже построенного уцелеет {Config.Demolition.SteelRecoveryPermille / 10}% стали, оплаченная работа пропадёт.");
+
+    private static string DaysLeft(ColonySnapshot s, long until) => $"{Math.Max(1, (until - s.Hour + 23) / 24)} сут";
+
+    private void BuildProjectTabs(long id)
+    {
+        ProjectView? Find(ColonySnapshot s) => s.Projects.FirstOrDefault(p => p.Id == id);
+        Title(s => Find(s) is { } p ? p.Cancelled ? $"Отменено: {p.Name}" : p.Kind == ProjectKind.Demolition ? p.Name : $"Стройка: {p.Name}" : null);
+        var overview = Tab("Обзор", s =>
+        {
+            if (Find(s) is not { } p) return null;
+            string stage = p.Kind == ProjectKind.Demolition || (p.Cancelled && p.HoursLeft > 0) ? $"разбирают, осталось {p.HoursLeft} ч"
+                : p.SaleEnds > 0 ? $"сталь распродаётся, осталось не больше {DaysLeft(s, p.SaleEnds)}"
+                : p.Cancelled ? "ждёт сталь, которая уже в пути"
+                : p.SteelDeliveredKg < p.SteelRequiredKg ? "закупает сталь" : $"строится, осталось {p.HoursLeft} ч";
+            string steel = p.Kind == ProjectKind.Demolition ? "" : p.Cancelled ? $"\nСталь на площадке: {N(p.SteelDeliveredKg)} кг" : $"\nСталь: {N(p.SteelDeliveredKg)} из {N(p.SteelRequiredKg)} кг";
+            return $"Заказчик: {(p.Owner == SimOwner.State ? "государство" : "частный капитал")}\nЭтап: {stage}{steel}\n" +
+                $"Работа: оплачено {Cr(p.WorkPaid)} из {Cr(p.WorkCost)}\nНа счёте стройки: {Cr(p.Cash)}";
+        });
+        overview.AddChild(GiveUpButton = CancelButton("стройку", s => Find(s) is { } p && CanGiveUp(p) ? p : null));
+    }
+
+    /// <summary>For an enterprise panel: cancel the running expansion, or pull the whole enterprise down.</summary>
+    private void AddDemolition(VBoxContainer column, long id)
+    {
+        EnterpriseView? Find(ColonySnapshot s) => s.Enterprises.FirstOrDefault(e => e.Id == id && e.Owner == SimOwner.State && !e.Closing);
+        column.AddChild(CancelButton("расширение", s => s.Projects.FirstOrDefault(p => p.Kind == ProjectKind.Upgrade && p.EnterpriseId == id && CanGiveUp(p))));
+        column.AddChild(GiveUpButton = Confirmed(s =>
+        {
+            if (Find(s) is not { Upgrading: false } e) return null;
+            var (cost, steel, hours) = Config.DemolitionOf(Config.EnterpriseTypeById(e.Type), e.Level);
+            return $"Снести: {N(cost)} кр, {hours} ч, вернётся {N(steel)} кг стали";
+        }, "Точно снести? Нажмите ещё раз", () => Run(w => w.Demolish(id)),
+            $"Рабочие уходят сразу. Склад и уцелевшая сталь продаются по снижающейся цене не дольше {Config.Demolition.SaleDays} сут, деньги идут в казну. Потом площадка свободна."));
+    }
+
+    private static string ClosingText(ColonySnapshot s, EnterpriseView e) => e.SaleEnds > 0
+        ? $"\n\nЗдание разобрано, остатки распродаются. Площадка освободится не позже чем через {DaysLeft(s, e.SaleEnds)}."
+        : "\n\nЗдание разбирают, склад распродаётся.";
+}

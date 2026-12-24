@@ -24,6 +24,8 @@ public sealed record BasinRule(string Good, ResourceGroup Group, int MinCount, i
 public sealed record BasinSize(string Name, int Weight, double MinKm, double MaxKm);
 /// <summary>Land: plot grid step, spacing of basins, how investors value a plot and what a mine expansion costs.</summary>
 public sealed record LandRules(double PlotKm, double MinGapKm, BasinSize[] Sizes, int LandValueDays, int UpgradeCostPermille, int StartMineLevel);
+/// <summary>Taking buildings apart: steel that survives, cost and time as shares of construction, days to sell what is left (docs/rules/colony-economy.md).</summary>
+public sealed record DemolitionRules(int SteelRecoveryPermille, int CostPermille, int HoursPermille, int SaleDays);
 public sealed record Flow(string Good, long Kg);
 public sealed record RenewableRule(long CapacityKg, long RegrowthKgPerHour, bool Forest);
 public sealed record EnterpriseType(string Id, string Name, EnterpriseSite Site, string? Resource, long Workers,
@@ -74,7 +76,7 @@ public sealed record StartRules(string Name, double LatitudeDeg, double Longitud
 /// consumption norms in grams per person per day. Internally masses are grams and money milli-credits.
 /// </summary>
 public sealed record ColonyConfig(int SchemaVersion, string Units, ulong Seed, double PlanetRadiusKm,
-    GoodDefinition[] Goods, BasinRule[] Basins, LandRules Land, EnterpriseType[] Enterprises,
+    GoodDefinition[] Goods, BasinRule[] Basins, LandRules Land, DemolitionRules Demolition, EnterpriseType[] Enterprises,
     NeedDefinition[] Needs, TierDefinition[] Tiers, CityRules City, TransportRules Transport, MarketRules Market,
     FiscalRules Fiscal, InvestorRules Investors, SocietyRules Society, PopulationRules Population, FinanceRules Finance, GalacticRules Galactic, NeighborRules Neighbors, StartRules Start, int[] Speeds)
 {
@@ -121,6 +123,14 @@ public sealed record ColonyConfig(int SchemaVersion, string Units, ulong Seed, d
     public EnterpriseType EnterpriseTypeById(string id) =>
         Enterprises.FirstOrDefault(e => e.Id == id) ?? throw new ArgumentException($"Unknown enterprise type '{id}'.");
 
+    /// <summary>Work, time and returned steel (kg) when an enterprise of this level is pulled down; expansions count at their own price.</summary>
+    public (long Cost, long SteelKg, int Hours) DemolitionOf(EnterpriseType type, int level)
+    {
+        long size = 1000 + (level - 1L) * Land.UpgradeCostPermille;
+        return (type.BuildCost * size / 1000 * Demolition.CostPermille / 1000, type.BuildSteelKg * size / 1000 * Demolition.SteelRecoveryPermille / 1000,
+            Math.Max(1, type.BuildHours * Demolition.HoursPermille / 1000));
+    }
+
     public void Validate()
     {
         static void Require([DoesNotReturnIf(false)] bool condition, string message)
@@ -147,6 +157,8 @@ public sealed record ColonyConfig(int SchemaVersion, string Units, ulong Seed, d
                 d.GuaranteeCount >= 0 && d.GuaranteeCount <= d.MinCount && d.OthersMinKm >= 0 &&
                 (d.GuaranteeCount == 0 ? d.GuaranteeMinKm == 0 && d.GuaranteeMaxKm == 0 : d.GuaranteeMinKm >= 0 && d.GuaranteeMaxKm > d.GuaranteeMinKm),
                 $"basin rule {d.Good} is inconsistent.");
+        Require(Demolition is { SteelRecoveryPermille: >= 0 and <= 1000, CostPermille: >= 0 and <= 1000, HoursPermille: >= 0 and <= 1000, SaleDays: > 0 },
+            "demolition returns and costs no more than was built.");
         var l = Land;
         Require(l.PlotKm is >= 1 and <= 200 && l.MinGapKm >= 0 && l.Sizes is { Length: > 0 } && l.LandValueDays > 0 &&
             l.UpgradeCostPermille is >= 0 and <= 10_000 && l.StartMineLevel >= 1, "land rules are out of range.");

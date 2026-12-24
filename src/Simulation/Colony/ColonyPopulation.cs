@@ -241,7 +241,7 @@ public sealed partial class ColonyWorld
     }
 
     private long QuarterOutlay => checked(Credits(Rules.Housing.BuildCost) + Value(Kg(Rules.Housing.BuildSteelKg), State.MarketPrice[steel]) * 3 / 2);
-    private long PlacesUnderConstruction(City city) => State.Projects.Count(p => p.Kind == ProjectKind.Housing && p.CityId == city.Id) * Rules.Housing.Places;
+    private long PlacesUnderConstruction(City city) => State.Projects.Count(p => p.Kind == ProjectKind.Housing && !p.Cancelled && p.CityId == city.Id) * Rules.Housing.Places;
 
     /// <summary>Player command: a state housing quarter in a city.</summary>
     public CommandResult BuildHousing(long cityId) =>
@@ -250,15 +250,11 @@ public sealed partial class ColonyWorld
     private CommandResult BuildHousing(City city, Owner owner)
     {
         var h = Rules.Housing;
-        if (State.Projects.Count(p => p.Kind == ProjectKind.Housing && p.CityId == city.Id && p.Owner == owner) >= 4)
+        if (State.Projects.Count(p => p.Kind == ProjectKind.Housing && !p.Cancelled && p.CityId == city.Id && p.Owner == owner) >= 4)
             return CommandResult.Fail("Строители заняты: в городе уже строятся четыре квартала.");
         var result = StartProject(ProjectKind.Housing, "housing", $"Жилой квартал · {city.Name}", owner, city.Position, city.Position, null,
-            Credits(h.BuildCost), Ledger.CityAccount(city.Id), Kg(h.BuildSteelKg), h.BuildHours, 0);
-        if (result.Ok)
-        {
-            State.Projects[^1].CityId = city.Id;
-            if (owner == Owner.State) Log($"Государство строит жилой квартал в городе «{city.Name}».");
-        }
+            Credits(h.BuildCost), city.Id, Kg(h.BuildSteelKg), h.BuildHours, 0);
+        if (result.Ok && owner == Owner.State) Log($"Государство строит жилой квартал в городе «{city.Name}».");
         return result;
     }
 

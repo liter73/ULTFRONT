@@ -371,16 +371,15 @@ public sealed partial class ColonyWorld
     private CommandResult UpgradeEnterprise(Enterprise e)
     {
         var type = types[e.Type];
+        if (e.Closing) return CommandResult.Fail("Предприятие сносят.");
         if (e.Level >= type.MaxLevel) return CommandResult.Fail($"{type.Name}: уже наибольший уровень ({type.MaxLevel}).");
-        if (State.Projects.Any(p => p.Kind == ProjectKind.Upgrade && p.EnterpriseId == e.Id)) return CommandResult.Fail("Расширение уже идёт.");
+        if (Expanding(e)) return CommandResult.Fail("Расширение уже идёт.");
         long permille = Config.Land.UpgradeCostPermille;
         var result = StartProject(ProjectKind.Upgrade, type.Id, $"{type.Name}: уровень {e.Level + 1}", e.Owner, e.Position, e.Position, e.Cell,
-            Credits(type.BuildCost) * permille / 1000, Ledger.CityAccount(e.CityId), Kg(type.BuildSteelKg) * permille / 1000, type.BuildHours, 0);
+            Credits(type.BuildCost) * permille / 1000, e.CityId, Kg(type.BuildSteelKg) * permille / 1000, type.BuildHours, 0);
         if (result.Ok)
         {
-            var project = State.Projects[^1];
-            project.EnterpriseId = e.Id;
-            project.CityId = e.CityId;
+            State.Projects[^1].EnterpriseId = e.Id;
             if (!InCity(e)) Log($"{(e.Owner == Owner.State ? "Государство" : "Частный капитал")} расширяет: {type.Name} до уровня {e.Level + 1}.");
         }
         return result;
@@ -445,7 +444,7 @@ public sealed partial class ColonyWorld
             var type = types[e.Type];
             var city = CityById(e.CityId)!;
             if (e.Level >= type.MaxLevel || Recruitable(city) < type.Workers / 2) continue;
-            if (State.Projects.Any(p => p.Kind == ProjectKind.Upgrade && p.EnterpriseId == e.Id)) continue;
+            if (Expanding(e)) continue;
             long cost = UpgradeOutlay(type);
             double profit = LevelProfitPerDay(type, e.Position, city) * (type.Site == EnterpriseSite.Basin ? 1 : Math.Min(1, UnservedLoad(type)));
             if (profit <= 0 || cost > capital || cost / profit >= bestPayback) continue;
@@ -455,9 +454,9 @@ public sealed partial class ColonyWorld
         }
         foreach (var type in Config.Enterprises.Where(t => t.Site == EnterpriseSite.NearCity && t.PrivateAllowed))
         {
-            if (State.Projects.Any(p => p.Kind == ProjectKind.Enterprise && p.Type == type.Id)) continue;
+            if (State.Projects.Any(p => p.Kind == ProjectKind.Enterprise && !p.Cancelled && p.Type == type.Id)) continue;
             // An idle plant of the same kind already can serve this demand.
-            if (State.Enterprises.Any(e => e.Type == type.Id && (e.Suspended || e.Status is EnterpriseStatus.Overstocked or EnterpriseStatus.NoInputs))) continue;
+            if (State.Enterprises.Any(e => e.Type == type.Id && !e.Closing && (e.Suspended || e.Status is EnterpriseStatus.Overstocked or EnterpriseStatus.NoInputs))) continue;
             double load = UnservedLoad(type);
             if (load <= 0) continue;
             foreach (var city in State.Cities)
@@ -484,6 +483,7 @@ public sealed partial class ColonyWorld
     {
         var e = State.Enterprises.FirstOrDefault(e => e.Id == id);
         if (e is null || e.Owner != Owner.State) return CommandResult.Fail("Управлять можно только государственным предприятием.");
+        if (e.Closing) return CommandResult.Fail("Предприятие сносят.");
         e.Suspended = !active;
         if (!active)
         {

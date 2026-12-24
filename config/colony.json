@@ -43,6 +43,7 @@
       {"name": "очень большой", "weight": 5, "minKm": 250, "maxKm": 400}
     ]
   },
+  "demolition": {"steelRecoveryPermille": 850, "costPermille": 50, "hoursPermille": 200, "saleDays": 30},
   "enterprises": [
     {"id":"farm","name":"Ферма","site":"nearCity","resource":null,"workers":400,"inputs":[],"outputs":[{"good":"food","kg":200}],"buildCost":3000,"buildSteelKg":3000,"buildHours":48,"workingCapital":2000,"privateAllowed":true,"maxLevel":3,"renewable":{"capacityKg":96000,"regrowthKgPerHour":250,"forest":false}},
     {"id":"coal-mine","name":"Угольная шахта","site":"basin","resource":"coal","workers":200,"inputs":[],"outputs":[{"good":"coal","kg":200}],"buildCost":4000,"buildSteelKg":4000,"buildHours":72,"workingCapital":2000,"privateAllowed":true,"maxLevel":5},

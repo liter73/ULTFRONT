@@ -84,7 +84,7 @@ public sealed partial class ColonyWorld
                 if (amount <= 0) continue;
                 long pay = Value(amount, seller.Price[g]), fee = TransportFee(amount, route);
                 Settle(g, new Buyer { Kind = BuyerKind.Foreign, Id = index, Position = n.Center, Account = Ledger.Galaxy, Demand = amount },
-                    seller, route, amount, seller.Price[g], pay, fee);
+                    new Seller(seller), route, amount, seller.Price[g], pay, fee);
                 bought[g] += amount;
                 budget = Math.Max(0, budget - pay - fee);
                 n.PaidYesterday += pay + fee;
@@ -93,7 +93,7 @@ public sealed partial class ColonyWorld
     }
 
     /// <summary>Stock a producer can spare after its reserve for customers at home.</summary>
-    private long Surplus(Enterprise e, int good) => e.Stock[good] - HourlyOutput(e, good) * Config.Market.TargetStockHours;
+    private long Surplus(Enterprise e, int good) => e.Closing ? e.Stock[good] : e.Stock[good] - HourlyOutput(e, good) * Config.Market.TargetStockHours;
 
     /// <summary>External states have an aggregate civilian economy. Only completed deliveries support growth.</summary>
     private void GrowNeighbor(Neighbor n)
@@ -101,7 +101,7 @@ public sealed partial class ColonyWorld
         int limit = n.Capacity + (int)Math.Min(2500, n.ImportedKg / 50);
         int next = n.Population + Math.Sign(limit - n.Population) * Math.Min(Math.Abs(limit - n.Population), Math.Max(1, n.Population / 500));
         if (!State.Cities.Any(c => DistanceKm(c.Position, n.Center) <= 135 + 10 * (next / 1000) + CityRadius(c))
-            && !State.Projects.Any(p => p.Kind == ProjectKind.City && DistanceKm(p.Position, n.Center) <= 285 + 10 * (next / 1000)))
+            && !State.Projects.Any(p => p.Kind == ProjectKind.City && !p.Cancelled && DistanceKm(p.Position, n.Center) <= 285 + 10 * (next / 1000)))
             n.Population = next;
     }
 }

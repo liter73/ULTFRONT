@@ -16,7 +16,7 @@ public sealed partial class ColonyWorld
         {
             var type = types[e.Type];
             Regrow(e, type);
-            if (e.Suspended) { e.Status = EnterpriseStatus.Suspended; continue; }
+            if (e.Suspended) { e.Status = e.Closing ? EnterpriseStatus.Closing : EnterpriseStatus.Suspended; continue; }
             var city = CityById(e.CityId)!;
             if (OnStrike(city, type)) { e.Status = EnterpriseStatus.Strike; continue; }
             long account = Ledger.EnterpriseAccount(e.Id);
@@ -212,7 +212,7 @@ public sealed partial class ColonyWorld
             long dailyCost = checked((type.Workers * e.Wage * HoursPerDay +
                 type.Inputs.Sum(i => Value(Kg(i.Kg), e.LastInputPrice[Config.GoodIndex(i.Good)])) * HoursPerDay / type.CycleHours) * e.Level);
             if (InCity(e)) dailyCost = (long)((Int128)dailyCost * WantedWorkers(e) / Capacity(e));
-            long reserve = checked(dailyCost * f.ReserveDays);
+            long reserve = e.Closing ? 0 : checked(dailyCost * f.ReserveDays);
             long surplus = State.Ledger.Balance(account) - reserve;
             if (surplus > 0)
             {
@@ -327,6 +327,7 @@ public sealed partial class ColonyWorld
         {
             var type = types[e.Type];
             if (InCity(e)) { AdjustServicePrice(e); continue; }
+            if (e.Closing) { MarkDown(e); continue; }
             long batchCost = checked(type.Workers * e.Wage * type.CycleHours * 1000 / Productivity(CityById(e.CityId)!) + type.Inputs.Sum(i => Value(Kg(i.Kg), e.LastInputPrice[Config.GoodIndex(i.Good)])));
             foreach (var output in type.Outputs)
             {
@@ -345,6 +346,7 @@ public sealed partial class ColonyWorld
                 e.UnmetToday[g] = 0;
             }
         }
+        foreach (var site in State.Projects.Where(p => p.SaleEnds > 0)) site.SalePrice = MarkedDown(site.SalePrice);
     }
 
     /// <summary>Wages rise where jobs stay unfilled and labor is exhausted, and slip where unemployment is high.</summary>

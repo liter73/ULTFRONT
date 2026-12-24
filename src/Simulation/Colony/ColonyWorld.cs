@@ -206,7 +206,7 @@ public sealed partial class ColonyWorld
             return CommandResult.Fail("Слишком близко к границе другого государства.");
         if (SiteTaken(at)) return CommandResult.Fail("Площадка занята.");
         var result = StartProject(ProjectKind.City, "city", name, Owner.State, at, at, null, Credits(rules.FoundCost),
-            Ledger.Galaxy, Kg(rules.FoundSteelKg), rules.FoundBuildHours, 0);
+            Capital.Id, Kg(rules.FoundSteelKg), rules.FoundBuildHours, 0);
         if (result.Ok) Log($"Начато основание колонии «{name}».");
         return result;
     }
@@ -239,12 +239,8 @@ public sealed partial class ColonyWorld
         if (city is null || DistanceKm(city.Position, at) > Config.City.CommuteKm)
             return CommandResult.Fail($"Нужен город не дальше {Config.City.CommuteKm:0} км — иначе неоткуда взять рабочих.");
         var result = StartProject(ProjectKind.Enterprise, type.Id, type.Name, owner, at, at, cell, Credits(type.BuildCost),
-            Ledger.CityAccount(city.Id), Kg(type.BuildSteelKg), type.BuildHours, Credits(type.WorkingCapital));
-        if (result.Ok)
-        {
-            State.Projects[^1].CityId = city.Id;
-            if (type.Site != EnterpriseSite.InCity) Log($"{(owner == Owner.State ? "Государство" : "Частный капитал")} начинает стройку: {type.Name} у города «{city.Name}».");
-        }
+            city.Id, Kg(type.BuildSteelKg), type.BuildHours, Credits(type.WorkingCapital));
+        if (result.Ok && type.Site != EnterpriseSite.InCity) Log($"{(owner == Owner.State ? "Государство" : "Частный капитал")} начинает стройку: {type.Name} у города «{city.Name}».");
         return result;
     }
 
@@ -256,7 +252,7 @@ public sealed partial class ColonyWorld
         double km = DistanceKm(a, b);
         if (km < 2 * t.SnapKm) return CommandResult.Fail("Магистраль слишком короткая.");
         if (km > t.MaxRoadKm) return CommandResult.Fail($"Магистраль длиннее {t.MaxRoadKm:0} км — разбей её на участки.");
-        if (State.Roads.Any(r => SameEnds(r, a, b)) || State.Projects.Any(p => p.Kind == ProjectKind.Road &&
+        if (State.Roads.Any(r => SameEnds(r, a, b)) || State.Projects.Any(p => p.Kind == ProjectKind.Road && !p.Cancelled &&
             ((DistanceKm(p.Position, a) <= t.SnapKm && DistanceKm(p.End, b) <= t.SnapKm) || (DistanceKm(p.Position, b) <= t.SnapKm && DistanceKm(p.End, a) <= t.SnapKm))))
             return CommandResult.Fail("Такая магистраль уже есть или строится.");
         int spans = Math.Max(2,(int)Math.Ceiling(km / 5));
@@ -287,36 +283,27 @@ public sealed partial class ColonyWorld
         long cost = (long)Math.Ceiling(weightedKm * t.RoadCostPerKm);
         int hours = Math.Max(1, (int)Math.Ceiling(weightedKm / 100 * t.RoadBuildHoursPer100Km));
         var result = StartProject(ProjectKind.Road, "road", $"Магистраль {km:0} км" + (bridges>0 ? $" · мостов {bridges}" : ""), Owner.State, a, b, null, Credits(cost),
-            Ledger.CityAccount(city.Id), Kg(steelKg), hours, 0);
-        if (result.Ok) { State.Projects[^1].CityId = city.Id; Log($"Начата стройка магистрали длиной {km:0} км."); }
+            city.Id, Kg(steelKg), hours, 0);
+        if (result.Ok) Log($"Начата стройка магистрали длиной {km:0} км.");
         return result;
     }
 
-    /// <summary>Owner pays the work (to the given recipient) and funds an escrow for steel purchases and working capital.</summary>
+    /// <summary>The owner puts the money for work, steel and working capital on the site's account; builders are paid from it as they work.</summary>
     private CommandResult StartProject(ProjectKind kind, string type, string name, Owner owner, Dir at, Dir end, int? cell,
-        long workCost, long workRecipient, long steelGrams, int hours, long workingCapital)
+        long workCost, long cityId, long steelGrams, int hours, long workingCapital)
     {
         long ownerAccount = owner == Owner.State ? Ledger.Treasury : Ledger.Investors;
         long steelPrice = State.MarketPrice[steel];
-        long escrow = checked(Value(steelGrams, steelPrice) * 3 / 2 + workingCapital);
-        long total = checked(workCost + escrow);
+        long total = checked(workCost + Value(steelGrams, steelPrice) * 3 / 2 + workingCapital);
         if (State.Ledger.Balance(ownerAccount) < total)
             return CommandResult.Fail($"Не хватает денег: нужно {total / ColonyConfig.MilliPerCredit:N0} кр., есть {State.Ledger.Balance(ownerAccount) / ColonyConfig.MilliPerCredit:N0} кр.");
         var project = new Project
         {
             Id = NextId(), Kind = kind, Type = type, Name = name, Owner = owner, Position = at, End = end, Cell = cell,
-            SteelRequired = steelGrams, HoursLeft = hours, CityId = Capital.Id
+            SteelRequired = steelGrams, HoursLeft = hours, HoursTotal = hours, WorkCost = workCost, CityId = cityId
         };
         State.Projects.Add(project);
-        // Colonists are recruited and shipped from outside; other work is paid to the builders of the nearest city.
-        Pay(ownerAccount, workRecipient, workCost, workRecipient == Ledger.Galaxy ? MoneyReason.ColonyFounding : MoneyReason.ConstructionWork);
-        if (Ledger.Kind(workRecipient) == 0)
-        {
-            var builders = CityById(Ledger.Entity(workRecipient))!;
-            builders.IncomeToday += workCost;
-            Attribute(builders, IncomeSource.Labor, workCost);
-        }
-        Pay(ownerAccount, Ledger.ProjectAccount(project.Id), escrow, MoneyReason.ConstructionReserve);
+        Pay(ownerAccount, Ledger.ProjectAccount(project.Id), total, MoneyReason.ConstructionReserve);
         return new(true, $"Стройка начата: {name}.");
     }
 
@@ -352,8 +339,11 @@ public sealed partial class ColonyWorld
     {
         foreach (var p in State.Projects.ToArray())
         {
+            if (p.Cancelled) { ClearSite(p); continue; }
             if (p.SteelDelivered < p.SteelRequired) continue;
-            if (--p.HoursLeft > 0) continue;
+            p.HoursLeft--;
+            PayWork(p);
+            if (p.HoursLeft > 0) continue;
             State.Consumed[steel] = checked(State.Consumed[steel] + p.SteelDelivered);
             State.Projects.Remove(p);
             completing = p;
@@ -404,9 +394,13 @@ public sealed partial class ColonyWorld
                     if (!InCity(e)) Log($"Расширено: {types[e.Type].Name}, уровень {e.Level}.");
                     break;
                 }
+                case ProjectKind.Demolition:
+                    Dismantle(State.Enterprises.First(x => x.Id == p.EnterpriseId));
+                    break;
             }
             completing = null;
         }
+        foreach (var e in State.Enterprises.Where(e => e.SaleEnds > 0).ToArray()) FinishSale(e);
     }
 
     // ---------- Checks, hashing, saves ----------
@@ -511,6 +505,16 @@ public sealed partial class ColonyWorld
             }
         // Weather of the former climate model cannot be continued: the settled climate of the same season replaces it.
         if (state.SchemaVersion < 12) state.Environment = null;
+        // Builders used to be paid in full on the first day, so nothing of the work cost is left on these sites.
+        if (state.SchemaVersion < 13)
+            foreach (var p in state.Projects)
+                p.HoursTotal = Math.Max(p.HoursLeft, p.Kind switch
+                {
+                    ProjectKind.Enterprise or ProjectKind.Upgrade => config.EnterpriseTypeById(p.Type).BuildHours,
+                    ProjectKind.City => config.City.FoundBuildHours,
+                    ProjectKind.Housing => config.Population.Housing.BuildHours,
+                    _ => p.HoursLeft
+                });
         if (state.GoodIds == null || !state.GoodIds.SequenceEqual(config.Goods.Select(g => g.Id)))
             throw new ArgumentException("Состав или порядок товаров изменился. Нужна миграция сохранения.");
         var world = new ColonyWorld(config, state);
