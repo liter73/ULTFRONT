@@ -66,7 +66,6 @@ public partial class ColonyView : Control
     public long SelectedId { get; private set; } = -1;
     public ColonyTool Tool { get; private set; }
     public string? ToolType { get; private set; }
-    public string SavePath { get; set; } = "user://colony-save.json";
     public ColonyHost Host => _host;
     public ColonyHostSnapshot Latest => _host.Latest;
     public bool Placing => Tool != ColonyTool.None;
@@ -90,10 +89,11 @@ public partial class ColonyView : Control
     public static Dir ToDir(Vector3 v) => new Dir(v.X, v.Y, v.Z).Normalized();
     private ColonyConfig Config => _host.Config;
 
-    public void Build(Bootstrap app, ColonyHost host)
+    public void Build(Bootstrap app, ColonyHost host, SaveShelf shelf)
     {
         _app = app;
         _host = host;
+        _shelf = shelf;
         Name = "Colony";
         SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         MouseFilter = MouseFilterEnum.Ignore;
@@ -103,6 +103,7 @@ public partial class ColonyView : Control
         BuildStatePanel();
         BuildSelectionPanel();
         BuildSituationCard();
+        BuildSaves();
         _hintPanel = Panel("Hint", LayoutPreset.TopWide, 351, 48, -328, 82);
         _hintPanel.MouseFilter = MouseFilterEnum.Ignore;
         _hint = new Label { HorizontalAlignment = HorizontalAlignment.Center, AutowrapMode = TextServer.AutowrapMode.WordSmart, MouseFilter = MouseFilterEnum.Ignore };
@@ -168,8 +169,7 @@ public partial class ColonyView : Control
         _population = new Label { TooltipText = "Население всех городов и настроение жителей", MouseFilter = MouseFilterEnum.Pass };
         row.AddChild(_population);
         row.AddChild(MakeButton("Государство", ToggleStatePanel));
-        row.AddChild(MakeButton("Сохр.", Save, "Сохранить игру"));
-        row.AddChild(MakeButton("Загр.", Load, "Загрузить сохранение"));
+        row.AddChild(MakeButton("Партии", ToggleSaves, "Сохранить игру или загрузить другую"));
     }
 
     private void BuildBuildBar()
@@ -502,7 +502,7 @@ public partial class ColonyView : Control
 
     public bool BlocksPointer(Vector2 point)
     {
-        foreach (var panel in new[] { _top, _build, _statePanel, _selection, _situation })
+        foreach (var panel in new[] { _top, _build, _statePanel, _selection, _situation, _savesPanel })
             if (panel.Visible && panel.GetGlobalRect().HasPoint(point)) return true;
         return false;
     }
@@ -877,18 +877,6 @@ public partial class ColonyView : Control
         catch (Exception e) { Notice(e.Message.Contains("pause", StringComparison.OrdinalIgnoreCase) ? "Шаг доступен только на паузе." : "Ошибка: " + e.Message); }
     }
 
-    private async void Save()
-    {
-        try { await _host.SaveAsync(ProjectSettings.GlobalizePath(SavePath)); Notice("Игра сохранена."); }
-        catch (Exception e) { Notice("Не удалось сохранить: " + e.Message); }
-    }
-
-    private async void Load()
-    {
-        try { await _host.LoadAsync(ProjectSettings.GlobalizePath(SavePath)); CancelPlacement(); ClearSelection(); Notice("Сохранение загружено (пауза)."); }
-        catch (Exception e) { Notice("Не удалось загрузить: " + e.Message); }
-    }
-
     // ---------- Refresh ----------
 
     public override void _Process(double delta)
@@ -900,8 +888,9 @@ public partial class ColonyView : Control
         if (!ReferenceEquals(latest, _shown) && _refreshTimer <= 0) { _refreshTimer = 0.15; Refresh(latest); }
         _models.Minerals = ShowMinerals;
         string hint = Placing ? ToolHint() : layer==3 ? $"В пути {latest.World.ShipmentCount} · дорога — бирюзовый, вне дорог — жёлтый, импорт — сиреневый" : "";
+        if (latest.Error is { } error) hint = error;
         if (_feedbackTime > 0) hint = hint.Length > 0 ? hint + "\n" + _feedback : _feedback;
-        _events.Visible = !_statePanel.Visible && !_app.Hud.MenuOpen;
+        _events.Visible = !_statePanel.Visible && !_savesPanel.Visible && !_app.Hud.MenuOpen;
         _hint.Text = hint;
         _hintPanel.Visible = hint.Length > 0;
         QueueRedraw();
@@ -917,7 +906,6 @@ public partial class ColonyView : Control
         _population.Text = $"  Нас. {N(s.Population)} · настр. {Percent(s.People.Mood)}  ";
         _population.Modulate = MoodColor(s.People.Mood);
         ShowSituation(s);
-        if (latest.Error is { } error) Notice("Симуляция остановлена: " + error);
         IndexBasins(s);
         if (_statePanel.Visible) RefreshState(s);
         RefreshSelection(s);

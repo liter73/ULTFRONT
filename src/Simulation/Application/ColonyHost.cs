@@ -19,6 +19,7 @@ public sealed record ColonyHostSnapshot(ColonySnapshot World, int Speed, string?
 public sealed class ColonyHost : IDisposable
 {
     private const int MaxHoursPerTick = 64;
+    private const int CheckpointHours = 5 * ColonyWorld.HoursPerDay;
     private const int SaveFormat = 2;
     private const string SaveModel = "colony-12", SaveContent = "colony-config-12";
     /// <summary>Saves of models 2–11 still load; the world migrates accounting and inventories on restore.</summary>
@@ -40,6 +41,15 @@ public sealed class ColonyHost : IDisposable
     private double debt;
     private bool disposed;
     private Exception? failure;
+    private byte[] checkpoint = [];
+    private long checkpointHour;
+    private bool commanded = true; // the checkpoint does not know the last command yet
+    private SaveShelf? shelf;
+    private TimeSpan autosaveEvery;
+    private long lastSave = Stopwatch.GetTimestamp();
+    private bool unsaved;
+    /// <summary>Tests break the world here, inside an hour that is not finished yet.</summary>
+    internal Action<ColonyWorld>? WithinHour { get; set; }
 
     public ColonyHost(ColonyConfig config, ulong? seed = null)
     {
@@ -84,13 +94,88 @@ public sealed class ColonyHost : IDisposable
     public Task<ColonySnapshot> Step(int hours = 1) => Queue(() =>
     {
         if (speed != 0) throw new InvalidOperationException("Manual step requires pause.");
-        world.AdvanceHours(hours); Publish(); return latest.World;
+        for (int i = 0; i < hours; i++) if (Hour() is { } failed) { Publish(failed); throw new InvalidOperationException(failed); }
+        Publish(); return latest.World;
     });
 
     public Task<CommandResult> Send(Func<ColonyWorld, CommandResult> command)
     {
         ArgumentNullException.ThrowIfNull(command);
-        return Queue(() => { var result = command(world); Publish(); return result; });
+        return Queue(() =>
+        {
+            Remember();
+            long hour = world.Hour;
+            CommandResult result;
+            try { result = command(world); }
+            catch (Exception e) { Publish(TakeBack(hour, e)); throw; }
+            commanded = true; unsaved |= result.Ok;
+            Publish(); return result;
+        });
+    }
+
+    /// <summary>One hour of the game. After a failure the world stands where it was and the text says what happened.</summary>
+    private string? Hour()
+    {
+        Remember();
+        long hour = world.Hour;
+        try { world.AdvanceOneHour(); WithinHour?.Invoke(world); }
+        catch (Exception e) { return TakeBack(hour, e); }
+        unsaved = true;
+        return null;
+    }
+
+    // The state to return to is copied after every command and every few days. The hours since then are repeated:
+    // the simulation has no chance of its own, so they give exactly the same world.
+    private void Remember()
+    {
+        if (!commanded && world.Hour - checkpointHour < CheckpointHours) return;
+        checkpoint = JsonSerializer.SerializeToUtf8Bytes(world.State, ColonyWorld.SaveOptions());
+        checkpointHour = world.Hour; commanded = false;
+    }
+
+    /// <summary>Returns to the end of the given hour after a failure and writes a report. Gives the text for the player.</summary>
+    private string TakeBack(long hour, Exception cause)
+    {
+        speed = 0; debt = 0;
+        world = ColonyWorld.Restore(config, JsonSerializer.Deserialize<ColonyState>(checkpoint, ColonyWorld.SaveOptions())!);
+        while (world.Hour < hour) world.AdvanceOneHour();
+        string text = $"Сбой расчёта, игра на паузе. Партия возвращена на день {hour / ColonyWorld.HoursPerDay + 1}, {hour % ColonyWorld.HoursPerDay:00}:00. Если сбой повторится, загрузите более раннее сохранение.";
+        if (shelf is null) return text;
+        try
+        {
+            string path = shelf.Report(hour, cause);
+            System.IO.File.Delete(path); // the report of the same hour
+            saves.Save(path, world.State);
+            return $"{text} Отчёт: {path}";
+        }
+        catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException) { return text; }
+    }
+
+    /// <summary>Turns on autosaves: once in the given time while the game changes, before loading another game and on exit.</summary>
+    public void Autosave(SaveShelf folder, TimeSpan every) => _ = Queue(() => { shelf = folder; autosaveEvery = every; return true; });
+
+    private string? WriteAutosave(string? except = null)
+    {
+        if (shelf is null || !unsaved) return null;
+        lastSave = Stopwatch.GetTimestamp();
+        try
+        {
+            world.CheckInvariants();
+            string path = shelf.NextAutosave(except);
+            SetAsideOtherVersion(path);
+            try { saves.Save(path, world.State); }
+            catch (System.IO.InvalidDataException) when (System.IO.File.Exists(path))
+            {
+                System.IO.File.Move(path, path + ".old", overwrite: true); // a damaged file must not stop autosaves
+                saves.Save(path, world.State);
+            }
+            unsaved = false;
+            return null;
+        }
+        catch (Exception e)
+        {
+            return "Автосохранение не удалось: " + e.Message;
+        }
     }
 
     /// <summary>Read-only question to the world on its own thread (for example, what investors would pay for a plot).</summary>
@@ -106,6 +191,7 @@ public sealed class ColonyHost : IDisposable
         world.CheckAccountingHistory();
         SetAsideOtherVersion(path);
         saves.Save(path, world.State);
+        unsaved = false; lastSave = Stopwatch.GetTimestamp();
         return true;
     });
 
@@ -128,6 +214,9 @@ public sealed class ColonyHost : IDisposable
         catch (JsonException) { return; }
         System.IO.File.Move(full, full + ".old", overwrite: true);
     }
+    /// <summary>Whether this version of the game understands the save.</summary>
+    internal static bool CanRead(JsonElement root) =>
+        IsVersion(root, new(SaveFormat, SaveModel, SaveContent)) || Previous.Any(v => IsVersion(root, v));
     private static bool IsVersion(JsonElement root, SaveVersions v) =>
         root.TryGetProperty("formatVersion", out var format) && format.TryGetInt32(out int f) && f == v.FormatVersion &&
         root.TryGetProperty("modelVersion", out var model) && model.GetString() == v.ModelVersion &&
@@ -148,8 +237,10 @@ public sealed class ColonyHost : IDisposable
     public Task LoadAsync(string path) => Queue(() =>
     {
         int previous = PreviousVersion(path);
-        world = ColonyWorld.Restore(config, (previous >= 0 ? previousSaves[previous] : saves).Load(path));
-        speed = 0; debt = 0; lastSituation = 0; NewSituation(); Publish(); return true;
+        var loaded = ColonyWorld.Restore(config, (previous >= 0 ? previousSaves[previous] : saves).Load(path));
+        string? warning = WriteAutosave(System.IO.Path.GetFullPath(path)); // the game that is being left
+        world = loaded; commanded = true; unsaved = false;
+        speed = 0; debt = 0; lastSituation = 0; NewSituation(); Publish(warning); return true;
     });
 
     private Task<T> Queue<T>(Func<T> action)
@@ -186,19 +277,19 @@ public sealed class ColonyHost : IDisposable
                 debt += Math.Min(0.25, (now - previous) / (double)Stopwatch.Frequency) * speed;
                 previous = now;
                 if (mailbox.IsAddingCompleted) { debt = 0; continue; }
-                int ran = 0;
-                try
+                int ran = 0; string? failed = null;
+                while (debt >= 1 && ran < MaxHoursPerTick)
                 {
-                    while (debt >= 1 && ran < MaxHoursPerTick) 
-                    {
-                        world.AdvanceOneHour(); debt -= 1; ran++;
-                        if (NewSituation() && pauseOnSituations) { speed = 0; debt = 0; }
-                    }
-                    if (debt >= 1) debt = 1; // Never pile up a backlog the machine cannot catch up with.
-                    if (ran > 0) Publish();
+                    ran++;
+                    if ((failed = Hour()) is not null) break;
+                    debt -= 1;
+                    if (NewSituation() && pauseOnSituations) { speed = 0; debt = 0; }
                 }
-                catch (Exception e) { speed = 0; debt = 0; Publish(e.Message); }
+                if (debt >= 1) debt = 1; // Never pile up a backlog the machine cannot catch up with.
+                if (ran > 0) Publish(failed);
+                if (unsaved && shelf is not null && Stopwatch.GetElapsedTime(lastSave) >= autosaveEvery && WriteAutosave() is { } problem) Publish(problem);
             }
+            WriteAutosave();
         }
         catch (Exception e) { Volatile.Write(ref failure, e); }
     }
