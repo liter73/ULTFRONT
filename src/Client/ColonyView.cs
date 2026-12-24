@@ -258,6 +258,8 @@ public partial class ColonyView : Control
         MoneyReason.OwnerIncome => "доход владельцев",
         MoneyReason.CapitalIncome => "перечисления частному капиталу",
         MoneyReason.PublicSpending => "выплаты казны городам",
+        MoneyReason.UnemploymentBenefit => "пособия безработным",
+        MoneyReason.Emission => "выпуск новых денег",
         MoneyReason.LeaderSalary => "жалованье руководства",
         MoneyReason.Subsidy => "дотация на зарплату",
         MoneyReason.CapitalInjection => "вложение владельца в зарплату",

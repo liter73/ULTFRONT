@@ -44,7 +44,7 @@ public sealed partial class ColonyWorld
 
     internal void Inflow(long[] stock, List<StockLot> lots, int good, long grams)
     {
-        AddStock(stock, lots, good, NewLot(good, grams, 0, 1000, Value(grams, Config.Goods[good].BasePrice)));
+        AddStock(stock, lots, good, NewLot(good, grams, 0, 1000, Value(grams, State.MarketPrice[good])));
         State.ExternalInflow[good] = checked(State.ExternalInflow[good] + grams);
     }
 
@@ -129,7 +129,7 @@ public sealed partial class ColonyWorld
         {
             var result = new List<StockLot>();
             for (int g = 0; g < stock.Length; g++)
-                if (stock[g] > 0) result.Add(NewLot(g, stock[g], origin, 1000, Value(stock[g], Config.Goods[g].BasePrice)));
+                if (stock[g] > 0) result.Add(NewLot(g, stock[g], origin, 1000, Value(stock[g], State.MarketPrice[g])));
             return result;
         }
         foreach (var c in State.Cities) c.Lots = Opening(c.Stock, 0);
@@ -143,9 +143,9 @@ public sealed partial class ColonyWorld
             InitializeRenewable(e, TypeOf(e));
         }
         foreach (var p in State.Projects)
-            p.Lots = p.SteelDelivered == 0 ? [] : [NewLot(steel, p.SteelDelivered, 0, 1000, Value(p.SteelDelivered, Config.Goods[steel].BasePrice))];
+            p.Lots = p.SteelDelivered == 0 ? [] : [NewLot(steel, p.SteelDelivered, 0, 1000, Value(p.SteelDelivered, State.MarketPrice[steel]))];
         foreach (var s in State.Shipments)
-            s.Lots = [NewLot(s.Good, s.Grams, 0, 1000, Value(s.Grams, Config.Goods[s.Good].BasePrice))];
+            s.Lots = [NewLot(s.Good, s.Grams, 0, 1000, Value(s.Grams, State.MarketPrice[s.Good]))];
     }
 
     // Historical goods are a stable prefix. Append new slots without changing any saved numeric good ID.
@@ -156,13 +156,14 @@ public sealed partial class ColonyWorld
             !state.GoodIds.SequenceEqual(ids.Take(state.GoodIds.Length)))
             throw new ArgumentException("Cannot migrate reordered or removed goods.");
         int old = state.GoodIds.Length;
+        long[] opening = OpeningPrices(config);
         long[] Expand(long[] a, bool prices = false)
         {
             if (a.Length == ids.Length) return a;
             if (a.Length != old) throw new ArgumentException("Invalid legacy inventory width.");
             var result = new long[ids.Length];
             Array.Copy(a, result, old);
-            if (prices) for (int i = old; i < result.Length; i++) result[i] = config.Goods[i].BasePrice;
+            if (prices) for (int i = old; i < result.Length; i++) result[i] = opening[i];
             return result;
         }
         state.MarketPrice = Expand(state.MarketPrice, true);

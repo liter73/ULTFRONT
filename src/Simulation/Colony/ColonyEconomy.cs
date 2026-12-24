@@ -26,6 +26,7 @@ public sealed partial class ColonyWorld
                 long owner = e.Owner == Owner.State ? Ledger.Treasury : Ledger.Investors;
                 long covered = PayUpTo(owner, account, shortOfPay, e.Owner == Owner.State ? MoneyReason.Subsidy : MoneyReason.CapitalInjection);
                 if (e.Owner == Owner.State) State.SubsidiesToday += covered;
+                else e.OwnerCoveredToday = true;
             }
             long paid = Math.Min(bill, State.Ledger.Balance(account));
             long tax = paid * fiscal.IncomeTaxPermille / 1000;
@@ -39,7 +40,7 @@ public sealed partial class ColonyWorld
             if (e.ConditionPermille < 950) effective = effective * e.ConditionPermille / 1000;
             e.WorkCarry = checked(e.WorkCarry + effective);
             e.WorkCostCarry = checked(e.WorkCostCarry + paid);
-            var status = e.Workers == 0 ? (Overstocked(e) ? EnterpriseStatus.Overstocked : EnterpriseStatus.NoWorkers) :
+            var status = e.Workers == 0 ? (Overstocked(e) ? EnterpriseStatus.Overstocked : Starved(e) ? EnterpriseStatus.NoInputs : EnterpriseStatus.NoWorkers) :
                 paid < bill ? EnterpriseStatus.NoCash : EnterpriseStatus.Working;
             long work = checked(type.Workers * type.CycleHours);
             if (e.ConditionPermille < 100) status = EnterpriseStatus.Maintenance;
@@ -263,8 +264,9 @@ public sealed partial class ColonyWorld
             e.SpoilageCostYesterday = e.SpoilageCostToday; e.SpoilageCostToday = 0;
             if (e.Owner == Owner.Private && !e.Suspended)
             {
-                e.UnfundedDays = State.Ledger.Balance(account) == 0 && e.RevenueToday == 0 && e.Workers > 0
-                    ? e.UnfundedDays + 1 : 0;
+                // Owners carry a loss-making plant for a week, or a plant without money to buy materials; then they close it.
+                e.UnfundedDays = e.OwnerCoveredToday || (e.Status == EnterpriseStatus.NoInputs && e.RevenueToday == 0) ? e.UnfundedDays + 1 : 0;
+                e.OwnerCoveredToday = false;
                 if (e.UnfundedDays >= 7)
                 {
                     e.Suspended = true;
@@ -290,6 +292,7 @@ public sealed partial class ColonyWorld
                 spent += share;
             }
         spent += PayLeaders();
+        spent += PayUnemployed();
         State.StateSpendingYesterday = spent;
         State.SubsidiesYesterday = State.SubsidiesToday;
         State.SubsidiesToday = 0;
@@ -298,9 +301,40 @@ public sealed partial class ColonyWorld
     }
 
     /// <summary>
+    /// A guaranteed living minimum: where people have no work and the city's income of the day does not buy the basic basket,
+    /// the treasury pays the difference to the unemployed. The basket is valued at the cost of supply, so a shortage price
+    /// does not raise the benefit, which would only raise the price again. An empty treasury issues new money for it, and
+    /// imports become dearer in return (see GalacticPrice).
+    /// </summary>
+    private long PayUnemployed()
+    {
+        long paid = 0;
+        foreach (var city in State.Cities)
+        {
+            if (Unemployed(city) == 0) continue;
+            long basket = 0;
+            for (int n = 0; n < Config.Needs.Length; n++)
+                if (Config.Needs[n].Basic) basket = checked(basket + Value(NeedPerDay(city, needGood[n]), Math.Min(city.LastPrice[needGood[n]], EntryPrice(needGood[n]))));
+            long due = Math.Max(0, basket * Config.Fiscal.LivingMinimumPermille / 1000 - city.IncomeToday);
+            long missing = due - State.Ledger.Balance(Ledger.Treasury);
+            if (missing > 0)
+            {
+                Pay(Ledger.Galaxy, Ledger.Treasury, missing, MoneyReason.Emission);
+                State.Emitted = checked(State.Emitted + missing);
+            }
+            long moved = PayUpTo(Ledger.Treasury, Ledger.CityAccount(city.Id), due, MoneyReason.UnemploymentBenefit);
+            city.IncomeToday += moved;
+            city.CategoryIncomeToday[Slot(SocialCategory.Precariat, IncomeSource.Transfer)] += moved;
+            paid += moved;
+        }
+        return paid;
+    }
+
+    /// <summary>
     /// Inventory-and-backlog pricing: stock above target pushes the asking price down in proportion to the excess;
     /// demand the seller could not serve pushes it up in proportion to the shortfall; otherwise the price holds.
-    /// Bounded below by unit cost (wages and inputs) and above by a multiple of the base price.
+    /// Bounded below by unit cost (wages and inputs). There is no upper bound: buyers' budgets stop the rise, because
+    /// unaffordable goods stay on the shelf.
     /// </summary>
     private void AdjustPrices()
     {
@@ -319,8 +353,9 @@ public sealed partial class ColonyWorld
                 if (step == 0 && gap != 0) step = Math.Sign(gap);
                 long unitCost = batchCost / Math.Max(1, output.Kg);
                 long floor = Math.Max(1, unitCost * m.FloorPermilleOfCost / 1000);
-                long ceiling = Config.Goods[g].BasePrice * m.CeilingMultipleOfBase;
-                e.Price[g] = Math.Clamp(price + step, Math.Min(floor, ceiling), ceiling);
+                // Only real sales reveal that buyers accept a higher price; an empty shelf is quoted at the cost of supply.
+                e.Price[g] = gap > 0 && e.Stock[g] == 0 && e.RevenueYesterday == 0
+                    ? Math.Max(floor, Toward(price, EntryPrice(g), m.PriceStepPermille)) : Math.Max(price + step, floor);
                 e.UnmetYesterday[g] = e.UnmetToday[g];
                 e.UnmetToday[g] = 0;
             }
@@ -341,6 +376,8 @@ public sealed partial class ColonyWorld
             else if (slack && e.Workers == required) e.Wage = Math.Max(m.MinWagePerHour, e.Wage - Math.Max(1, e.Wage * m.WageStepPermille / 2000));
         }
     }
+
+    private bool Starved(Enterprise e) => types[e.Type].Inputs.Any(i => e.Stock[Config.GoodIndex(i.Good)] < Kg(i.Kg));
 
     /// <summary>An enterprise sitting on days of unsold output lays its staff off until stock runs down.</summary>
     /// Once idle it waits until stock falls to half that level, so it does not flicker on and off.
@@ -366,9 +403,12 @@ public sealed partial class ColonyWorld
         foreach (var e in State.Enterprises.Where(x => x.CityId == city.Id).OrderByDescending(x => Favored(x,priority)).ThenByDescending(x => x.Wage).ThenBy(x => x.Id))
         {
             bool depleted = e.Cell is int cell && Reserve(cell) == 0, overstocked = !depleted && Overstocked(e);
-            e.Workers = depleted || overstocked || e.Suspended ? 0 : Math.Min(Capacity(e), left);
+            // Without materials for a single batch people are not kept waiting on wages; deliveries go on and work resumes with them.
+            bool starved = Starved(e);
+            e.Workers = depleted || overstocked || starved || e.Suspended ? 0 : Math.Min(Capacity(e), left);
             // Marked at once, so the next checks wait for stock to fall to half the idle level instead of rehiring the next day.
             if (overstocked) e.Status = EnterpriseStatus.Overstocked;
+            else if (starved && !e.Suspended) e.Status = EnterpriseStatus.NoInputs;
             left -= e.Workers;
         }
         SetEmployment(city, available - left);
@@ -407,21 +447,17 @@ public sealed partial class ColonyWorld
                 Log($"«{city.Name}» вырос до уровня «{next.Name}»: у жителей появились новые потребности.");
             }
         }
+        // A shrinking town returns to simpler needs; the gap below the threshold keeps it from flickering between levels.
+        if (city.Tier > 0 && city.Population < Config.Tiers[city.Tier].MinPopulation * 8 / 10)
+        {
+            city.Tier--;
+            Log($"«{city.Name}» сократился до уровня «{Config.Tiers[city.Tier].Name}».");
+        }
         (city.RequiredYesterday, city.RequiredToday) = (city.RequiredToday, Goods());
         (city.ConsumedYesterday, city.ConsumedToday) = (city.ConsumedToday, Goods());
         city.IncomeYesterday = city.IncomeToday; city.IncomeToday = 0;
         CloseCityIncome(city);
         city.SpentYesterday = city.SpentToday; city.SpentToday = 0;
-    }
-
-    private void UpdateMarketPrices()
-    {
-        for (int g = 0; g < goodCount; g++)
-        {
-            if (State.TradedToday[g] > 0) State.MarketPrice[g] = Math.Max(1, (long)((Int128)State.TradedValueToday[g] * 1000 / State.TradedToday[g]));
-            State.TradedYesterday[g] = State.TradedToday[g];
-            State.TradedToday[g] = 0; State.TradedValueToday[g] = 0;
-        }
     }
 
     private void PlanHouseholds()
@@ -431,7 +467,7 @@ public sealed partial class ColonyWorld
 
     /// <summary>
     /// Linear expenditure system (Stone–Geary): households first budget the subsistence quantities of every active
-    /// need (plus refilling a small buffer), then split what is left of the day's budget over comfort goods by fixed shares.
+    /// need, then refill a small buffer, then split what is left of the day's budget over comfort goods by fixed shares.
     /// </summary>
     private void PlanCity(City city)
     {
@@ -439,28 +475,30 @@ public sealed partial class ColonyWorld
         long cash = State.Ledger.Balance(Ledger.CityAccount(city.Id));
         long budget = Math.Min(cash, city.IncomeYesterday + cash / 10);
         city.BudgetToday = budget;
-        var basic = new long[goodCount];
-        var other = new long[goodCount];
-        long basicCost = 0, otherCost = 0;
-        for (int n = 0; n < Config.Needs.Length; n++)
-        {
-            int g = needGood[n];
-            long perDay = checked(city.Population * Config.Needs[n].GramsPerCapitaDay[city.Tier]);
-            if (perDay == 0) continue;
-            long want = Math.Max(0, perDay + perDay * m.HouseholdBufferHours / HoursPerDay - city.Stock[g] - city.InTransit[g]);
-            long cost = Value(want, city.LastPrice[g]);
-            if (Config.Needs[n].Basic) { basic[g] = want; basicCost += cost; } else { other[g] = want; otherCost += cost; }
-        }
+        long left = budget;
         Array.Clear(city.Planned);
-        if (budget <= basicCost)
+        // First what is used up today, necessities before the rest; only then reserves. Money must not wait for a reserve
+        // of a scarce good while other goods stay on the shelves.
+        bool Afford(bool basic, bool reserve)
         {
-            for (int g = 0; g < goodCount; g++) city.Planned[g] = basicCost == 0 ? 0 : (long)((Int128)basic[g] * budget / basicCost);
-            return;
+            var want = new long[goodCount];
+            long cost = 0;
+            for (int n = 0; n < Config.Needs.Length; n++)
+            {
+                if (Config.Needs[n].Basic != basic) continue;
+                int g = needGood[n];
+                long perDay = NeedPerDay(city, g), have = city.Stock[g] + city.InTransit[g];
+                // A day and a quarter: the last hours of today's stock must last until tomorrow's purchases arrive.
+                long today = Math.Max(0, perDay * 5 / 4 - have);
+                want[g] = reserve ? Math.Max(0, perDay + perDay * m.HouseholdBufferHours / HoursPerDay - have - today) : today;
+                cost = checked(cost + Value(want[g], city.LastPrice[g]));
+            }
+            for (int g = 0; g < goodCount; g++) city.Planned[g] += cost <= left ? want[g] : (long)((Int128)want[g] * left / cost);
+            left = Math.Max(0, left - cost);
+            return left > 0;
         }
-        long afterBasic = budget - basicCost;
-        for (int g = 0; g < goodCount; g++)
-            city.Planned[g] = basic[g] + (otherCost <= afterBasic ? other[g] : (long)((Int128)other[g] * afterBasic / otherCost));
-        long supernumerary = Math.Max(0, afterBasic - otherCost);
+        if (!Afford(true, false) || !Afford(false, false) || !Afford(true, true) || !Afford(false, true)) return;
+        long supernumerary = left;
         int shares = 0;
         for (int n = 0; n < Config.Needs.Length; n++)
             if (Config.Needs[n].ComfortPermille > 0 && Config.Needs[n].GramsPerCapitaDay[city.Tier] > 0) shares += Config.Needs[n].ComfortPermille;

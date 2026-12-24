@@ -26,14 +26,14 @@ internal static class ColonyWorlds
             world.State.Projects.All(x => x.Cell != p.Cell))
             .OrderBy(p => world.Grid.Center(p.Cell).AngleTo(near)).ThenBy(p => p.Cell).ToList();
     public static double Km(ColonyWorld world, PlotRef plot, Dir to) => world.DistanceKm(world.Grid.Center(plot.Cell), to);
-    /// <summary>Makes the next daily review see coal selling at five times its base price, with spare hands in the capital.</summary>
+    /// <summary>Makes the next daily review see coal selling at five times its opening price, with spare hands in the capital.</summary>
     public static void TemptWithCoal(ColonyWorld world)
     {
         world.Capital.Population = 4500;
         world.AdvanceHours(23 - (int)(world.Hour % 24));
         int coal = Good(world, "coal");
         world.State.TradedToday[coal] = 1_000_000;
-        world.State.TradedValueToday[coal] = world.Config.Goods[coal].BasePrice * 5 * 1000;
+        world.State.TradedValueToday[coal] = ColonyWorld.OpeningPrices(world.Config)[coal] * 5 * 1000;
         Run(world, 1);
     }
 }
@@ -184,7 +184,8 @@ public sealed class ColonyEconomyTests
         // Remove household food from the economy as recorded consumption, keeping the goods balance exact.
         world.State.Consumed[food] += city.Stock[food];
         world.TakeStock(city.Stock, city.Lots, food, city.Stock[food]);
-        // Wages still flow in, but tax them all away for the test by taking every hour's income.
+        // Nobody works, and even the living minimum is taxed away for the test as soon as it arrives.
+        foreach (var e in world.State.Enterprises.ToArray()) Assert.True(world.SetEnterpriseActive(e.Id, false).Ok);
         for (int h = 0; h < 6 * 24; h++)
         {
             world.AdvanceOneHour();
@@ -215,7 +216,7 @@ public sealed class ColonyEconomyTests
         var world = ColonyWorlds.New();
         var result = world.BuildEnterprise("refinery", ColonyWorlds.Near(world, world.Capital.Position, 10, 2));
         Assert.True(result.Ok, result.Message);
-        ColonyWorlds.Run(world, 12 * 24);
+        ColonyWorlds.Run(world, 14 * 24);
         int oil = ColonyWorlds.Good(world, "oil"), fuel = ColonyWorlds.Good(world, "fuel");
         var refinery = world.State.Enterprises.Single(e => e.Type == "refinery");
         Assert.True(world.State.ExternalInflow[oil] > 0, "Oil came from outside the system.");
@@ -385,10 +386,10 @@ public sealed class ColonyLandTests
         var plot = ColonyWorlds.FreePlots(world, "coal", world.Capital.Position).First();
         Assert.True(world.SellPlot(plot.Cell).Ok);
         ColonyWorlds.TemptWithCoal(world);
-        var project = Assert.Single(world.State.Projects, p => p.Owner == Owner.Private);
+        var project = Assert.Single(world.State.Projects, p => p.Owner == Owner.Private && p.Cell != null);
         Assert.Equal(plot.Cell, project.Cell);
         ColonyWorlds.Run(world, 8 * 24);
-        var mine = Assert.Single(world.State.Enterprises, e => e.Owner == Owner.Private);
+        var mine = Assert.Single(world.State.Enterprises, e => e.Owner == Owner.Private && e.Cell != null);
         Assert.Equal(plot.Cell, mine.Cell);
         // More hands and a lucrative market: the owner expands its own mine.
         world.Capital.Population = 6000;
@@ -404,7 +405,7 @@ public sealed class ColonyLandTests
     {
         var world = ColonyWorlds.New();
         for (int day = 0; day < 3; day++) ColonyWorlds.TemptWithCoal(world);
-        Assert.DoesNotContain(world.State.Projects, p => p.Owner == Owner.Private);
+        Assert.DoesNotContain(world.State.Projects, p => p.Owner == Owner.Private && p.Cell != null);
     }
 }
 

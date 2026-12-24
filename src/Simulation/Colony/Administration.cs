@@ -145,6 +145,7 @@ public sealed partial class ColonyWorld
 
     private void SettleExports()
     {
+        double neighborSteel = OpeningPrices(Config)[steel]*4.0;
         foreach (var n in State.Neighbors)
         {
             // External states have an aggregate civilian economy. Only completed deliveries support growth.
@@ -160,8 +161,9 @@ public sealed partial class ColonyWorld
                 long surplus = e.Stock[steel]-HourlyOutput(e,steel)*Config.Market.TargetStockHours;
                 if (surplus <= 0 || quota <= 0) continue;
                 var route = Usable(RouteFor(e.Position,n.Center), e.Position,n.Center);
-                if (e.Price[steel]+route.CostPerKg > Config.Goods[steel].BasePrice*4) continue;
-                long amount = Math.Min(Math.Min(quota,surplus),RoadRoom(route))/1000*1000;
+                // Neighbours spend a fixed sum per head on steel: past their own cost of making it far from ore, they buy less.
+                long demand = (long)(quota*Math.Min(1,neighborSteel/(e.Price[steel]+route.CostPerKg)));
+                long amount = Math.Min(Math.Min(demand,surplus),RoadRoom(route))/1000*1000;
                 if (amount <= 0) continue;
                 Settle(steel,new Buyer { Kind = BuyerKind.Foreign, Id = State.Neighbors.IndexOf(n), Position = n.Center,
                     Account = Ledger.Galaxy, Demand = amount },e,route,amount,e.Price[steel],Value(amount,e.Price[steel]),TransportFee(amount,route));

@@ -199,6 +199,8 @@ public sealed partial class ColonyWorld
         public long Demand;
         public long Exclude;
         public bool Urgent;
+        /// <summary>What the buyer lacks for one day of use; the rest of its demand only refills a reserve.</summary>
+        public long Missing;
         public long Sponsor;
     }
 
@@ -213,19 +215,21 @@ public sealed partial class ColonyWorld
         var buyers = new List<Buyer>();
         for (int g = 0; g < goodCount; g++)
         {
-            long? galactic = Config.Goods[g].GalacticPrice;
+            long? galactic = GalacticPrice(g);
             var sellers = State.Enterprises.Where(e => e.Price[g] > 0 && e.Stock[g] > 0).ToList();
             buyers.Clear();
             // With no domestic supply at all, buyers plan around the galactic delivery time and order that much earlier.
             int leadHours = sellers.Count == 0 && galactic is not null ? Config.Galactic.DeliveryHours : 0;
             CollectBuyers(g, buyers, leadHours);
-            if (buyers.Count == 0) continue;
+            if (buyers.Count == 0) { if (State.Hour % HoursPerDay == 0) RecordShortage(g, 0); continue; }
             int offset = (int)(State.Hour % buyers.Count);
             for (int i = 0; i < buyers.Count; i++) Buy(g, buyers[(i + offset) % buyers.Count], sellers, galactic);
             // Once a day, in the last hour, demand of buyers about to run out that nobody could cover is a shortage
             // signal to every domestic producer. Unfilled wishes to build a reserve are not a shortage.
             if (State.Hour % HoursPerDay != 0) continue;
-            long shortfall = buyers.Where(b => b.Urgent).Sum(b => b.Demand);
+            RecordShortage(g, buyers.Where(b => b.Kind == BuyerKind.City).Sum(b => b.Demand) * HoursPerDay / (HoursPerDay + Config.Market.HouseholdBufferHours) +
+                buyers.Where(b => b.Kind == BuyerKind.Enterprise).Sum(b => b.Demand) * HoursPerDay / (Config.Market.InputStockHours + leadHours));
+            long shortfall = buyers.Where(b => b.Urgent).Sum(b => Math.Min(b.Demand, b.Missing));
             // A seller that ends the day sold out while buyers still wanted more is underpricing too, even if those buyers
             // had cargo on the way. This part applies only to importable goods and stops at the import price, which caps what
             // reserves are worth; without such a cap household reserve wishes would drive a price to its ceiling.
@@ -245,6 +249,7 @@ public sealed partial class ColonyWorld
         foreach (var city in State.Cities)
             if (city.Planned[g] > 0)
                 buyers.Add(new Buyer { Kind = BuyerKind.City, Id = city.Id, Position = city.Position, Account = Ledger.CityAccount(city.Id), Demand = city.Planned[g],
+                    Missing = Math.Max(0, NeedPerDay(city, g) - city.Stock[g] - city.InTransit[g]),
                     Urgent = city.Stock[g] + city.InTransit[g] < NeedPerDay(city, g) * (Config.Market.GalacticUrgencyHours + leadHours) / HoursPerDay });
         foreach (var e in State.Enterprises)
         {
@@ -256,6 +261,7 @@ public sealed partial class ColonyWorld
             long target = input * (Config.Market.InputStockHours + leadHours) + maintenance;
             long want = target - e.Stock[g] - e.InTransit[g];
             if (want > 0) buyers.Add(new Buyer { Kind = BuyerKind.Enterprise, Id = e.Id, Position = e.Position, Account = Ledger.EnterpriseAccount(e.Id), Demand = want, Exclude = e.Id,
+                Missing = Math.Max(0, input * HoursPerDay + maintenance - e.Stock[g] - e.InTransit[g]),
                 Urgent = e.Stock[g] + e.InTransit[g] < input * (Config.Market.GalacticUrgencyHours + leadHours) + maintenance });
         }
         if (g == steel)
@@ -363,7 +369,8 @@ public sealed partial class ColonyWorld
                 var city = CityById(buyer.Id)!;
                 city.Planned[g] -= Math.Min(city.Planned[g], grams);
                 city.InTransit[g] += grams;
-                city.LastPrice[g] = deliveredPerKg;
+                // Residents hauling their own purchases pay nobody for it, so their plans must not set that money aside.
+                city.LastPrice[g] = city.Id == haulers.Id ? price : deliveredPerKg;
                 city.SpentToday += pay + (city.Id == haulers.Id ? 0 : fee);
                 break;
             }
