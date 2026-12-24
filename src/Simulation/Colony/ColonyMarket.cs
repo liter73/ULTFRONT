@@ -409,6 +409,7 @@ public sealed partial class ColonyWorld
             {
                 case BuyerKind.Foreign:
                     State.Neighbors[(int)s.BuyerId].ImportedKg += s.Grams/1000;
+                    State.Neighbors[(int)s.BuyerId].Imported[s.Good] += s.Grams;
                     State.Consumed[s.Good] += s.Grams;
                     break;
                 case BuyerKind.City:

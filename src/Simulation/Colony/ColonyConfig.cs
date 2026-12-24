@@ -62,6 +62,8 @@ public sealed record FinanceRules(int JournalDays)
 {
     public int PaymentHistoryLimit { get; init; } = 8192;
 }
+/// <summary>Neighbouring states: how much dearer everything comes to them than to the colony, and milli-credits per head they spend on imports a day.</summary>
+public sealed record NeighborRules(int CostPermille, long ImportBudgetPerHead);
 public sealed record GalacticRules(int DeliveryHours, long DailyTurnover);
 public sealed record StartRules(string Name, double LatitudeDeg, double LongitudeDeg, long Population, long HouseholdCash,
     long Treasury, Flow[] Stock, string[] Enterprises);
@@ -74,7 +76,7 @@ public sealed record StartRules(string Name, double LatitudeDeg, double Longitud
 public sealed record ColonyConfig(int SchemaVersion, string Units, ulong Seed, double PlanetRadiusKm,
     GoodDefinition[] Goods, BasinRule[] Basins, LandRules Land, EnterpriseType[] Enterprises,
     NeedDefinition[] Needs, TierDefinition[] Tiers, CityRules City, TransportRules Transport, MarketRules Market,
-    FiscalRules Fiscal, InvestorRules Investors, SocietyRules Society, FinanceRules Finance, GalacticRules Galactic, StartRules Start, int[] Speeds)
+    FiscalRules Fiscal, InvestorRules Investors, SocietyRules Society, FinanceRules Finance, GalacticRules Galactic, NeighborRules Neighbors, StartRules Start, int[] Speeds)
 {
     public bool NaturalLandscape { get; init; } = true;
     public PlanetClimate Climate { get; init; } = new();
@@ -210,6 +212,7 @@ public sealed record ColonyConfig(int SchemaVersion, string Units, ulong Seed, d
         Require(Finance.JournalDays is >= 1 and <= 365 && Finance.PaymentHistoryLimit is >= 16 and <= 16384,
             "finance rules are out of range.");
         Require(Investors.StartCapital >= 0 && Investors.MaxPaybackDays > 0 && Galactic.DeliveryHours >= 0 && Galactic.DailyTurnover > 0, "investor and galactic rules are out of range.");
+        Require(Neighbors.CostPermille is >= 1000 and <= 100_000 && Neighbors.ImportBudgetPerHead is >= 0 and <= 1_000_000, "neighbor rules are out of range.");
         var s = Start;
         Require(!string.IsNullOrWhiteSpace(s.Name) && s.LatitudeDeg is >= -90 and <= 90 && s.LongitudeDeg is >= -180 and <= 180 &&
             s.Population > 0 && s.HouseholdCash >= 0 && s.Treasury >= 0 && s.Stock.All(x => goods.Contains(x.Good) && x.Kg > 0) &&

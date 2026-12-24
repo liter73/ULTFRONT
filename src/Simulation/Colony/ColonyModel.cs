@@ -265,7 +265,7 @@ public sealed record ColonyEvent(long Hour, string Text);
 /// <summary>Complete mutable world state; serialized as-is for saves and state hashes.</summary>
 public sealed class ColonyState
 {
-    public const int CurrentSchemaVersion = 9;
+    public const int CurrentSchemaVersion = 10;
     public FluidFrame? Environment { get; set; }
     public bool NaturalLandscape { get; set; }
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
