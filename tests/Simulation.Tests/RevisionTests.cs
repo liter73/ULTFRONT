@@ -11,9 +11,11 @@ public class RevisionTests
         var world = ColonyWorlds.New();
         for (int d = 0; d < 2; d++)
         {
-            long people = world.Capital.Population;
+            // The wealthy eat by the norms of a settlement one tier higher.
+            long people = world.Capital.Population, wealthy = world.Capital.Families[(int)FamilyGroup.Wealthy].People;
+            var food = world.Config.Needs.First(n => n.Good == "food");
             world.AdvanceHours(24);
-            Assert.Equal(1500 * people, world.Capital.RequiredYesterday[world.Config.GoodIndex("food")]);
+            Assert.Equal(food.GramsPerCapitaDay[0] * (people - wealthy) + food.GramsPerCapitaDay[1] * wealthy, world.Capital.RequiredYesterday[world.Config.GoodIndex("food")]);
             Assert.Equal(world.Finance().Yesterday!.Sectors[0].Out, world.Capital.SpentYesterday);
             world.CheckInvariants();
         }

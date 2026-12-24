@@ -11,13 +11,14 @@ public sealed partial class ColonyWorld
 
     private void Produce()
     {
-        var fiscal = Config.Fiscal;
+        var output = State.Cities.ToDictionary(c => c.Id, Productivity);
         foreach (var e in State.Enterprises)
         {
             var type = types[e.Type];
             Regrow(e, type);
             if (e.Suspended) { e.Status = EnterpriseStatus.Suspended; continue; }
             var city = CityById(e.CityId)!;
+            if (OnStrike(city, type)) { e.Status = EnterpriseStatus.Strike; continue; }
             long account = Ledger.EnterpriseAccount(e.Id);
             long bill = checked(e.Workers * e.Wage);
             long shortOfPay = bill - State.Ledger.Balance(account);
@@ -29,7 +30,7 @@ public sealed partial class ColonyWorld
                 else e.OwnerCoveredToday = true;
             }
             long paid = Math.Min(bill, State.Ledger.Balance(account));
-            long tax = paid * fiscal.IncomeTaxPermille / 1000;
+            long tax = paid * PolicyValue(PolicyKind.IncomeTax) / 1000;
             Pay(account, Ledger.CityAccount(city.Id), paid - tax, MoneyReason.Wages);
             Pay(account, Ledger.Treasury, tax, MoneyReason.IncomeTax);
             city.IncomeToday += paid - tax;
@@ -37,7 +38,9 @@ public sealed partial class ColonyWorld
             State.StateIncomeToday += tax;
             e.CostsToday += paid;
             long effective = bill == 0 ? 0 : (long)((Int128)e.Workers * paid / bill);
+            effective = effective * output[city.Id] / 1000;
             if (e.ConditionPermille < 950) effective = effective * e.ConditionPermille / 1000;
+            if (InCity(e) && HasSituation(SituationKind.Riot, city.Id)) effective = 0;
             if (InCity(e)) { OfferService(e, type, effective, paid, bill); continue; }
             e.WorkCarry = checked(e.WorkCarry + effective);
             e.WorkCostCarry = checked(e.WorkCostCarry + paid);
@@ -45,7 +48,7 @@ public sealed partial class ColonyWorld
                 paid < bill ? EnterpriseStatus.NoCash : EnterpriseStatus.Working;
             long work = checked(type.Workers * type.CycleHours);
             if (e.ConditionPermille < 100) status = EnterpriseStatus.Maintenance;
-            else for (int batch = 0; batch < e.Level && e.WorkCarry >= work; batch++)
+            else for (int batch = 0; batch < 2 * e.Level && e.WorkCarry >= work; batch++)
             {
                 long labor = (long)((Int128)e.WorkCostCarry * work / e.WorkCarry);
                 var blocked = TryBatch(e, type, labor);
@@ -164,44 +167,6 @@ public sealed partial class ColonyWorld
         }
     }
 
-    // ---------- Hourly household consumption ----------
-
-    private void Consume()
-    {
-        int bufferHours = Config.Market.HouseholdBufferHours;
-        foreach (var city in State.Cities)
-        {
-            for (int n = 0; n < Config.Needs.Length; n++)
-            {
-                var need = Config.Needs[n];
-                int g = needGood[n];
-                long perDay = checked(city.Population * need.GramsPerCapitaDay[city.Tier]);
-                if (perDay == 0) continue;
-                if (IsService(g))
-                {
-                    long due = checked(perDay + city.ConsumeCarry[g]);
-                    city.RequiredToday[g] += due / HoursPerDay;
-                    city.ConsumeCarry[g] = due % HoursPerDay;
-                    continue;
-                }
-                long total = checked(perDay + city.ConsumeCarry[g]);
-                long required = total / HoursPerDay;
-                city.ConsumeCarry[g] = total % HoursPerDay;
-                long want = required;
-                if (need.ComfortPermille > 0)
-                {
-                    long buffer = perDay * bufferHours / HoursPerDay;
-                    want += Math.Max(0, city.Stock[g] - buffer) / HoursPerDay;
-                }
-                long eaten = Math.Min(want, city.Stock[g]);
-                TakeStock(city.Stock, city.Lots, g, eaten);
-                State.Consumed[g] = checked(State.Consumed[g] + eaten);
-                city.RequiredToday[g] += required;
-                city.ConsumedToday[g] += eaten;
-            }
-        }
-    }
-
     // ---------- Daily processes ----------
 
     private void RunDaily()
@@ -213,11 +178,14 @@ public sealed partial class ColonyWorld
         foreach (var city in State.Cities) AdjustWages(city);
         // Labor follows today's population: growth first, then jobs (and with them the social groups).
         foreach (var city in State.Cities) GrowCity(city);
+        MoveBetweenCities();
+        RunSituations();
         foreach (var city in State.Cities) AllocateLabor(city);
         UpdateMarketPrices();
         PlanHouseholds();
         InvestPrivately();
         InvestInServices();
+        InvestInHousing();
         foreach (var road in State.Roads) { road.FlowYesterday = road.FlowToday; road.FlowToday = 0; }
         State.ImportedYesterday = State.ImportedToday; State.ImportedToday = Goods();
         State.ImportSpendYesterday = State.ImportSpendToday; State.ImportSpendToday = 0;
@@ -238,7 +206,7 @@ public sealed partial class ColonyWorld
             long tax = 0, dividend = 0;
             if (e.Owner == Owner.Private && profit > 0)
             {
-                tax = PayUpTo(account, Ledger.Treasury, profit * f.ProfitTaxPermille / 1000, MoneyReason.ProfitTax);
+                tax = PayUpTo(account, Ledger.Treasury, profit * PolicyValue(PolicyKind.ProfitTax) / 1000, MoneyReason.ProfitTax);
                 State.StateIncomeToday += tax;
             }
             long dailyCost = checked((type.Workers * e.Wage * HoursPerDay +
@@ -290,10 +258,13 @@ public sealed partial class ColonyWorld
             }
             e.RevenueToday = 0; e.CostsToday = 0; e.ProducedToday = 0;
         }
-        // Public sector: teachers, clinics, administration are paid out of state income, by population.
-        long publicSpending = Math.Min(State.Ledger.Balance(Ledger.Treasury), State.StateIncomeToday * f.PublicSpendingPermille / 1000);
+        foreach (var city in State.Cities) CollectRent(city);
+        long corrupted = PayCorruption();
+        // The social budget is a share of state income: first the wages of teachers, medics and police, the rest goes to residents by number.
+        long budget = State.StateIncomeToday * PolicyValue(PolicyKind.SocialSpending) / 1000, staff = PayPublicStaff();
+        long publicSpending = Math.Clamp(budget - staff, 0, State.Ledger.Balance(Ledger.Treasury));
         long population = State.Cities.Sum(c => c.Population);
-        long spent = 0;
+        long spent = staff + corrupted;
         if (publicSpending > 0 && population > 0)
             foreach (var city in State.Cities)
             {
@@ -313,36 +284,31 @@ public sealed partial class ColonyWorld
     }
 
     /// <summary>
-    /// A guaranteed living minimum: where people have no work and the city's income of the day does not buy the basic basket,
-    /// the treasury pays the difference to the unemployed. The basket is valued at the cost of supply, so a shortage price
-    /// does not raise the benefit, which would only raise the price again. An empty treasury issues new money for it, and
-    /// imports become dearer in return (see GalacticPrice).
+    /// A guaranteed living minimum: where the families without a lasting job earned less today than the basic basket costs,
+    /// the treasury pays the difference, at the share the benefits law sets. An empty treasury issues new money for the
+    /// necessities, and imports become dearer in return (see GalacticPrice).
     /// </summary>
     private long PayUnemployed()
     {
         long paid = 0;
         foreach (var city in State.Cities)
         {
-            if (Unemployed(city) == 0) continue;
-            long basics = 0, services = 0;
-            for (int n = 0; n < Config.Needs.Length; n++)
-            {
-                var need = Config.Needs[n];
-                if (!need.Basic && !need.LivingMinimum) continue;
-                long cost = Value(NeedPerDay(city, needGood[n]), Math.Min(city.LastPrice[needGood[n]], EntryPrice(needGood[n])));
-                if (need.Basic) basics = checked(basics + cost); else services = checked(services + cost);
-            }
-            long due = Math.Max(0, (basics + services) * Config.Fiscal.LivingMinimumPermille / 1000 - city.IncomeToday);
+            var poor = city.Families[(int)FamilyGroup.Poor];
+            if (Unemployed(city) == 0 || poor.People == 0) continue;
+            var (basics, services) = LivingBasket(city, poor.People);
+            int share = PolicyValue(PolicyKind.Benefits);
+            long due = Math.Max(0, (basics + services) * share / 1000 - poor.IncomeToday);
             // Money is issued for the necessities only; services are supported while the treasury has something to pay with.
-            long missing = Math.Max(0, basics * Config.Fiscal.LivingMinimumPermille / 1000 - city.IncomeToday) - State.Ledger.Balance(Ledger.Treasury);
+            long missing = Math.Max(0, basics * Math.Min(1000, share) / 1000 - poor.IncomeToday) - State.Ledger.Balance(Ledger.Treasury);
             if (missing > 0)
             {
                 Pay(Ledger.Galaxy, Ledger.Treasury, missing, MoneyReason.Emission);
                 State.Emitted = checked(State.Emitted + missing);
             }
             long moved = PayUpTo(Ledger.Treasury, Ledger.CityAccount(city.Id), due, MoneyReason.UnemploymentBenefit);
-            city.IncomeToday += moved;
-            city.CategoryIncomeToday[Slot(SocialCategory.Precariat, IncomeSource.Transfer)] += moved;
+            var by = new long[CategoryCount];
+            by[(int)SocialCategory.Precariat] = moved;
+            Receive(city, IncomeSource.Transfer, by);
             paid += moved;
         }
         return paid;
@@ -361,7 +327,7 @@ public sealed partial class ColonyWorld
         {
             var type = types[e.Type];
             if (InCity(e)) { AdjustServicePrice(e); continue; }
-            long batchCost = checked(type.Workers * e.Wage * type.CycleHours + type.Inputs.Sum(i => Value(Kg(i.Kg), e.LastInputPrice[Config.GoodIndex(i.Good)])));
+            long batchCost = checked(type.Workers * e.Wage * type.CycleHours * 1000 / Productivity(CityById(e.CityId)!) + type.Inputs.Sum(i => Value(Kg(i.Kg), e.LastInputPrice[Config.GoodIndex(i.Good)])));
             foreach (var output in type.Outputs)
             {
                 int g = Config.GoodIndex(output.Good);
@@ -385,18 +351,19 @@ public sealed partial class ColonyWorld
     private void AdjustWages(City city)
     {
         var m = Config.Market;
-        long unemployed = Unemployed(city), available = city.LaborForce - city.Leaders - city.Owners;
+        long unemployed = Unemployed(city), available = city.LaborForce - city.Leaders - city.Owners - PublicStaff(city), legal = LegalWage(city);
         // People in services move to production when it calls, so they are not a shortage yet.
         bool scarce = Recruitable(city) == 0;
         bool slack = available > 0 && unemployed * 1000 > available * 100;
         foreach (var e in State.Enterprises.Where(x => x.CityId == city.Id))
         {
             // Service firms pay the going wage; competing for people with wages would only feed prices, as wages are their whole cost.
-            if (InCity(e)) { e.Wage = CityWage(city); continue; }
+            if (InCity(e)) { e.Wage = Math.Max(legal, CityWage(city)); continue; }
             if (e.Suspended || e.Status is EnterpriseStatus.Overstocked or EnterpriseStatus.Depleted) continue;
             long required = WantedWorkers(e);
             if (e.Workers < required && scarce) e.Wage += Math.Max(1, e.Wage * m.WageStepPermille / 1000);
             else if (slack && e.Workers == required) e.Wage = Math.Max(m.MinWagePerHour, e.Wage - Math.Max(1, e.Wage * m.WageStepPermille / 2000));
+            e.Wage = Math.Max(e.Wage, legal);
         }
     }
 
@@ -418,11 +385,12 @@ public sealed partial class ColonyWorld
     /// </summary>
     private void AllocateLabor(City city)
     {
-        city.LaborForce = city.Population * Config.City.LaborSharePermille / 1000;
+        city.LaborForce = Adults(city);
         city.Leaders = Math.Min(DesiredLeaders(city), city.LaborForce);
         city.Owners = Math.Min(DesiredOwners(city), city.LaborForce - city.Leaders);
+        HirePublicStaff(city);
         var priority = RegionOf(city).Priority;
-        long available = city.LaborForce - city.Leaders - city.Owners, left = available;
+        long available = city.LaborForce - city.Leaders - city.Owners - PublicStaff(city), left = available;
         foreach (var e in State.Enterprises.Where(x => x.CityId == city.Id && !InCity(x)).OrderByDescending(x => Favored(x,priority)).ThenByDescending(x => x.Wage).ThenBy(x => x.Id))
         {
             bool depleted = e.Cell is int cell && Reserve(cell) == 0, overstocked = !depleted && Overstocked(e);
@@ -436,34 +404,18 @@ public sealed partial class ColonyWorld
         }
         left -= ShareServiceStaff(city, left);
         SetEmployment(city, available - left);
+        Regroup(city);
         societyMeasure = null;
     }
 
     private void GrowCity(City city)
     {
-        var rules = Config.City;
-        long weighted = 0, weights = 0;
-        int serviceNeeds = Math.Max(1, needGood.Count(IsService));
-        for (int n = 0; n < Config.Needs.Length; n++)
-        {
-            int g = needGood[n];
-            long required = city.RequiredToday[g];
-            if (required == 0) continue;
-            int cap = Config.Needs[n].ComfortPermille > 0 ? 1500 : 1000;
-            long satisfaction = Math.Min(cap, city.ConsumedToday[g] * 1000 / required);
-            // All services together count as one comfort.
-            int weight = IsService(g) ? 1 : (Config.Needs[n].Basic ? 2 : 1) * serviceNeeds;
-            weighted += satisfaction * weight; weights += weight;
-        }
-        city.WellbeingPermille = weights == 0 ? 1000 : (int)(weighted / weights);
-        int w = city.WellbeingPermille, threshold = rules.GrowthThresholdPermille;
-        long bp = w >= threshold
-            ? Math.Min(rules.MaxGrowthBpPerDay, (long)rules.MaxGrowthBpPerDay * (w - threshold) / (1000 - threshold))
-            : -(long)rules.MaxDeclineBpPerDay * (threshold - w) / threshold;
-        long delta = checked(city.Population * bp + city.GrowthCarry);
-        long change = delta / 10_000;
-        city.GrowthCarry = delta % 10_000;
-        city.Population = Math.Max(0, city.Population + change);
+        MeasureLiving(city);
+        LiveOneDay(city);
+        Migrate(city);
+        RunPublicServices(city);
+        UpdateMoods(city);
+        int w = city.WellbeingPermille;
         if (city.Tier + 1 < Config.Tiers.Length)
         {
             var next = Config.Tiers[city.Tier + 1];
@@ -484,59 +436,5 @@ public sealed partial class ColonyWorld
         city.IncomeYesterday = city.IncomeToday; city.IncomeToday = 0;
         CloseCityIncome(city);
         city.SpentYesterday = city.SpentToday; city.SpentToday = 0;
-    }
-
-    private void PlanHouseholds()
-    {
-        foreach (var city in State.Cities) PlanCity(city);
-    }
-
-    /// <summary>
-    /// Linear expenditure system (Stone–Geary): households first budget the subsistence quantities of every active
-    /// need, then refill a small buffer, then split what is left of the day's budget over comfort goods by fixed shares.
-    /// </summary>
-    private void PlanCity(City city)
-    {
-        var m = Config.Market;
-        long cash = State.Ledger.Balance(Ledger.CityAccount(city.Id));
-        long budget = Math.Min(cash, city.IncomeYesterday + cash / 10);
-        city.BudgetToday = budget;
-        long left = budget;
-        Array.Clear(city.Planned);
-        // First what is used up today: necessities, the rest of the living minimum, everything else; only then reserves. Money must not wait for a reserve
-        // of a scarce good while other goods stay on the shelves.
-        bool Afford(int rank, bool reserve)
-        {
-            var want = new long[goodCount];
-            long cost = 0;
-            for (int n = 0; n < Config.Needs.Length; n++)
-            {
-                if ((Config.Needs[n].Basic ? 0 : Config.Needs[n].LivingMinimum ? 1 : 2) != rank) continue;
-                int g = needGood[n];
-                long perDay = NeedPerDay(city, g), have = city.Stock[g] + city.InTransit[g];
-                // A day and a quarter: the last hours of today's stock must last until tomorrow's purchases arrive.
-                long today = IsService(g) ? perDay : Math.Max(0, perDay * 5 / 4 - have);
-                // Services cannot be bought ahead.
-                want[g] = reserve && IsService(g) ? 0 : reserve ? Math.Max(0, perDay + perDay * m.HouseholdBufferHours / HoursPerDay - have - today) : today;
-                cost = checked(cost + Value(want[g], city.LastPrice[g]));
-            }
-            for (int g = 0; g < goodCount; g++) city.Planned[g] += cost <= left ? want[g] : (long)((Int128)want[g] * left / cost);
-            left = Math.Max(0, left - cost);
-            return left > 0;
-        }
-        if (!Afford(0, false) || !Afford(1, false) || !Afford(2, false) || !Afford(0, true) || !Afford(1, true) || !Afford(2, true)) return;
-        long supernumerary = left;
-        int shares = 0;
-        for (int n = 0; n < Config.Needs.Length; n++)
-            if (Config.Needs[n].ComfortPermille > 0 && Config.Needs[n].GramsPerCapitaDay[city.Tier] > 0) shares += Config.Needs[n].ComfortPermille;
-        if (supernumerary == 0 || shares == 0) return;
-        for (int n = 0; n < Config.Needs.Length; n++)
-        {
-            var need = Config.Needs[n];
-            if (need.ComfortPermille == 0 || need.GramsPerCapitaDay[city.Tier] == 0) continue;
-            int g = needGood[n];
-            long money = supernumerary * need.ComfortPermille / shares;
-            city.Planned[g] += (long)((Int128)money * 1000 / Math.Max(1, city.LastPrice[g]));
-        }
     }
 }

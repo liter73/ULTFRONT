@@ -20,11 +20,11 @@ public sealed class ColonyHost : IDisposable
 {
     private const int MaxHoursPerTick = 64;
     private const int SaveFormat = 2;
-    private const string SaveModel = "colony-10", SaveContent = "colony-config-10";
-    /// <summary>Saves of models 2–9 still load; the world migrates accounting and inventories on restore.</summary>
+    private const string SaveModel = "colony-11", SaveContent = "colony-config-11";
+    /// <summary>Saves of models 2–10 still load; the world migrates accounting and inventories on restore.</summary>
     private static readonly SaveVersions[] Previous = [new(2, "colony-2", "colony-config-2"), new(2, "colony-3", "colony-config-3"),
         new(2, "colony-4", "colony-config-4"), new(2, "colony-5", "colony-config-5"), new(2, "colony-6", "colony-config-6"),
-        new(2, "colony-7", "colony-config-7"), new(2, "colony-8", "colony-config-8"), new(2, "colony-9", "colony-config-9")];
+        new(2, "colony-7", "colony-config-7"), new(2, "colony-8", "colony-config-8"), new(2, "colony-9", "colony-config-9"), new(2, "colony-10", "colony-config-10")];
     private readonly BlockingCollection<Action> mailbox = new(1024);
     private readonly Thread worker;
     private readonly object lifecycle = new();
@@ -34,6 +34,8 @@ public sealed class ColonyHost : IDisposable
     private ColonyWorld world;
     private ColonyHostSnapshot latest;
     private int speed;
+    private bool pauseOnSituations;
+    private long lastSituation;
     private double debt;
     private bool disposed;
     private Exception? failure;
@@ -63,6 +65,19 @@ public sealed class ColonyHost : IDisposable
     {
         if (Array.IndexOf(config.Speeds, hoursPerSecond) < 0) throw new ArgumentOutOfRangeException(nameof(hoursPerSecond));
         _ = Queue(() => { speed = hoursPerSecond; debt = 0; Publish(); return true; });
+    }
+
+    /// <summary>Whether a new situation that needs the player's decision stops the clock.</summary>
+    public void PauseOnSituations(bool enabled) => _ = Queue(() => pauseOnSituations = enabled);
+
+    /// <summary>True once for every situation that has arisen since the last look.</summary>
+    private bool NewSituation()
+    {
+        long newest = 0;
+        foreach (var s in world.State.Situations) newest = Math.Max(newest, s.Id);
+        if (newest <= lastSituation) return false;
+        lastSituation = newest;
+        return true;
     }
 
     public Task<ColonySnapshot> Step(int hours = 1) => Queue(() =>
@@ -133,7 +148,7 @@ public sealed class ColonyHost : IDisposable
     {
         int previous = PreviousVersion(path);
         world = ColonyWorld.Restore(config, (previous >= 0 ? previousSaves[previous] : saves).Load(path));
-        speed = 0; debt = 0; Publish(); return true;
+        speed = 0; debt = 0; lastSituation = 0; NewSituation(); Publish(); return true;
     });
 
     private Task<T> Queue<T>(Func<T> action)
@@ -173,7 +188,11 @@ public sealed class ColonyHost : IDisposable
                 int ran = 0;
                 try
                 {
-                    while (debt >= 1 && ran < MaxHoursPerTick) { world.AdvanceOneHour(); debt -= 1; ran++; }
+                    while (debt >= 1 && ran < MaxHoursPerTick) 
+                    {
+                        world.AdvanceOneHour(); debt -= 1; ran++;
+                        if (NewSituation() && pauseOnSituations) { speed = 0; debt = 0; }
+                    }
                     if (debt >= 1) debt = 1; // Never pile up a backlog the machine cannot catch up with.
                     if (ran > 0) Publish();
                 }

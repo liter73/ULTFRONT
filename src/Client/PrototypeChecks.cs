@@ -241,11 +241,21 @@ public partial class PrototypeChecks : Node
         Vector2? marker = view.Point(city.Position);
         Check(marker.HasValue, "City icon is projected onto the visible planet");
         await Click(marker!.Value + new Vector2(2, 1), MouseButton.Left);
-        Check(view.SelectedKind == ColonyPick.City && view.SelectedId == city.Id && view.SelectionTabCount == 3,
-            "Left click on a city icon opens its panel with three tabs");
+        Check(view.SelectedKind == ColonyPick.City && view.SelectedId == city.Id && view.SelectionTabCount == 4,
+            "Left click on a city icon opens its panel with four tabs");
         Check(view.BlocksPointer(new Vector2(size.X - 60, size.Y / 2)) && view.BlocksPointer(new Vector2(size.X / 2, 20)) && !view.BlocksPointer(size / 2),
             "Colony panels block world input only over themselves");
         await Screenshot("colony-city");
+        // The residents tab of the city: a click orders a new housing quarter.
+        var residentsTab = view.BuildHomes.GetParent().GetParent<ScrollContainer>();
+        residentsTab.GetParent<TabContainer>().CurrentTab = residentsTab.GetIndex();
+        await Frames(2);
+        residentsTab.EnsureControlVisible(view.BuildHomes);
+        await Frames(2);
+        await Screenshot("colony-city-residents");
+        await Click(view.BuildHomes.GetGlobalRect().GetCenter(), MouseButton.Left);
+        await Until(() => view.Latest.World.People.Cities[0].PlacesUnderConstruction > 0);
+        Check(view.Latest.World.People.Cities[0].PlacesUnderConstruction > 0, "Click on the housing button starts a new quarter in the city");
         orbit.Zoom(-6, 1, false, size); orbit.ChangeTilt(0.8f); orbit.Update(10, size);
         await Frames(4);
         await Screenshot("colony-close");
@@ -321,6 +331,36 @@ public partial class PrototypeChecks : Node
         societyScroll.ScrollVertical = 330;
         await Frames(3);
         await Screenshot("colony-society-history");
+
+        // "Residents" and "Laws": a click changes a law, and the changed law is locked for a while.
+        var tabs = societyScroll.GetParent<TabContainer>();
+        tabs.CurrentTab = societyScroll.GetIndex() + 1;
+        await Frames(3);
+        await Screenshot("colony-residents");
+        tabs.CurrentTab = societyScroll.GetIndex() + 2;
+        await Frames(3);
+        int taxLevel = view.Latest.World.People.Policies[(int)PolicyKind.IncomeTax].Level;
+        await Click(view.PolicyButton(PolicyKind.IncomeTax, taxLevel + 1).GetGlobalRect().GetCenter(), MouseButton.Left);
+        await Until(() => view.Latest.World.People.Policies[(int)PolicyKind.IncomeTax].Level == taxLevel + 1);
+        await Until(() => view.PolicyButton(PolicyKind.IncomeTax, taxLevel).Disabled);
+        Check(view.Latest.World.People.Policies[(int)PolicyKind.IncomeTax].Level == taxLevel + 1 && view.PolicyButton(PolicyKind.IncomeTax, taxLevel).Disabled,
+            "Click on a tax level passes the law and locks it for the waiting period");
+        await Screenshot("colony-laws");
+
+        // An open situation asks for a decision; a click on an answer closes the card.
+        await view.Host.Send(w =>
+        {
+            w.State.Situations.Add(new Situation { Id = w.State.NextId++, Kind = SituationKind.MigrantShip, CityId = city.Id, StartHour = w.Hour, Deadline = w.Hour + 240, People = 120 });
+            return new CommandResult(true, "");
+        });
+        await Until(() => view.SituationShown);
+        await Frames(4);
+        Check(view.SituationShown && view.SituationTitle.StartsWith("Корабль"), "A situation in the city shows its card with the possible answers");
+        await Screenshot("colony-situation");
+        long before = view.Latest.World.Population;
+        await Click(view.SituationChoice(0).GetGlobalRect().GetCenter(), MouseButton.Left);
+        await Until(() => !view.SituationShown);
+        Check(!view.SituationShown && view.Latest.World.Population == before + 120, "Accepting the ship settles its people and closes the card");
 
         // "Finance" tab: every sector's day adds up from opening to closing money; a click on a sector row shows its flows.
         var financeScroll = view.FinanceRow(MoneySector.Government).GetParent().GetParent().GetParent<ScrollContainer>();

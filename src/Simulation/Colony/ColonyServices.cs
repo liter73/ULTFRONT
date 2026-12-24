@@ -114,6 +114,8 @@ public sealed partial class ColonyWorld
         firm.SoldCostToday = checked(firm.SoldCostToday + cost);
         firm.RevenueToday += pay;
         firm.ProducedToday = checked(firm.ProducedToday + amount);
+        long[] parts = Charge(city, g, amount, pay);
+        for (int i = 0; i < FamilyCount; i++) city.Families[i].ConsumedToday[g] += parts[i];
         city.Planned[g] -= amount;
         city.ConsumedToday[g] += amount;
         city.SpentToday += pay;
@@ -150,6 +152,7 @@ public sealed partial class ColonyWorld
     /// </summary>
     private void InvestInServices()
     {
+        if (Hour < State.CapitalFrozenUntil) return;
         foreach (var city in State.Cities)
             foreach (var type in Config.Enterprises.Where(t => t.Site == EnterpriseSite.InCity && t.PrivateAllowed))
             {

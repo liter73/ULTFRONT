@@ -176,7 +176,7 @@ public sealed partial class ColonyWorld
         foreach (var c in state.Cities)
         {
             c.Stock = Expand(c.Stock); c.InTransit = Expand(c.InTransit); c.Planned = Expand(c.Planned);
-            c.ConsumeCarry = Expand(c.ConsumeCarry); c.RequiredToday = Expand(c.RequiredToday);
+            c.RequiredToday = Expand(c.RequiredToday);
             c.ConsumedToday = Expand(c.ConsumedToday); c.RequiredYesterday = Expand(c.RequiredYesterday);
             c.ConsumedYesterday = Expand(c.ConsumedYesterday); c.LastPrice = Expand(c.LastPrice, true);
         }

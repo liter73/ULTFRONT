@@ -40,8 +40,8 @@ public readonly record struct Dir(double X, double Y, double Z)
 }
 
 public enum Owner { State, Private }
-public enum EnterpriseStatus { Working, NoWorkers, NoInputs, NoCash, StorageFull, Depleted, Overstocked, Maintenance, ResourceRecovering, Suspended }
-public enum ProjectKind { Enterprise, City, Road, Upgrade }
+public enum EnterpriseStatus { Working, NoWorkers, NoInputs, NoCash, StorageFull, Depleted, Overstocked, Maintenance, ResourceRecovering, Suspended, Strike }
+public enum ProjectKind { Enterprise, City, Road, Upgrade, Housing }
 public enum BuyerKind { City, Enterprise, Project, Foreign }
 
 /// <summary>Money accounts. Every transfer moves an amount between two accounts, so the sum of all balances
@@ -134,7 +134,6 @@ public sealed class City
     public long[] Stock { get; set; } = [];
     public long[] InTransit { get; set; } = [];
     public long[] Planned { get; set; } = [];
-    public long[] ConsumeCarry { get; set; } = [];
     public long[] RequiredToday { get; set; } = [];
     public long[] ConsumedToday { get; set; } = [];
     public long[] RequiredYesterday { get; set; } = [];
@@ -146,6 +145,37 @@ public sealed class City
     public long SpentToday { get; set; }
     public long SpentYesterday { get; set; }
     public long BudgetToday { get; set; }
+    /// <summary>Residents too young to work; Adults = Population − Children − Elders.</summary>
+    public long Children { get; set; }
+    public long Elders { get; set; }
+    public long[] LifeCarry { get; set; } = [];
+    public Vitals Vitals { get; set; } = new();
+    /// <summary>Household groups in FamilyGroup order; their money and stocks add up to the city's.</summary>
+    public Family[] Families { get; set; } = [];
+    /// <summary>Homes (places for one resident) rented out by the state and by private capital.</summary>
+    public long StateHomes { get; set; }
+    public long PrivateHomes { get; set; }
+    /// <summary>Rent per resident and day, milli-credits.</summary>
+    public long RentPerDay { get; set; }
+    public long RentPaidYesterday { get; set; }
+    public long Teachers { get; set; }
+    public long Medics { get; set; }
+    public long Police { get; set; }
+    /// <summary>Share of the public staff's wages the treasury really paid yesterday.</summary>
+    public int PublicPaidPermille { get; set; } = 1000;
+    public int SkillPermille { get; set; }
+    public int HealthPermille { get; set; }
+    public int OrderPermille { get; set; }
+    /// <summary>Mood of each social category (0..1000) and what it still remembers of past decisions.</summary>
+    public int[] Mood { get; set; } = [];
+    public int[] Memory { get; set; } = [];
+    public int[] AngryDays { get; set; } = [];
+    public int CalmDays { get; set; }
+    /// <summary>First hour at which a situation of each kind may arise again.</summary>
+    public long[] NextSituation { get; set; } = [];
+    public long EpidemicUntil { get; set; }
+    public long QuarantineUntil { get; set; }
+    public long DriveUntil { get; set; }
 }
 
 public sealed class Enterprise
@@ -265,7 +295,7 @@ public sealed record ColonyEvent(long Hour, string Text);
 /// <summary>Complete mutable world state; serialized as-is for saves and state hashes.</summary>
 public sealed class ColonyState
 {
-    public const int CurrentSchemaVersion = 10;
+    public const int CurrentSchemaVersion = 11;
     public FluidFrame? Environment { get; set; }
     public bool NaturalLandscape { get; set; }
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
@@ -309,6 +339,15 @@ public sealed class ColonyState
     public long SubsidiesYesterday { get; set; }
     /// <summary>State income of the last closed days (ring of InfluenceWindowDays), for the administration channel.</summary>
     public long[] StateIncomeLog { get; set; } = [];
+    /// <summary>Current level of every policy, in PolicyKind order, and the hour it was last changed (-1: never).</summary>
+    public int[] Policies { get; set; } = [];
+    public long[] PolicyHour { get; set; } = [];
+    public List<Situation> Situations { get; set; } = [];
+    /// <summary>No private building until this hour: the price of forbidding capital to leave.</summary>
+    public long CapitalFrozenUntil { get; set; }
+    /// <summary>After a purge nobody steals from the treasury until this hour.</summary>
+    public long CleanUntil { get; set; }
+    public long CorruptionYesterday { get; set; }
     public long HiredToday { get; set; }
     public long StabilizedToday { get; set; }
     public long LostStableToday { get; set; }

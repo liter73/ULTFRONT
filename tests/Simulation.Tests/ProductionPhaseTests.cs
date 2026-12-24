@@ -116,7 +116,7 @@ public sealed class ProductionPhaseTests
         Trim(node, "GoodIds", "MarketPrice", "TradedToday", "TradedValueToday", "TradedYesterday",
             "ImportedToday", "ImportedYesterday", "ExternalInflow", "Consumed", "Produced");
         foreach (var city in node["Cities"]!.AsArray())
-            Trim(city!.AsObject(), "Stock", "InTransit", "Planned", "ConsumeCarry", "RequiredToday",
+            Trim(city!.AsObject(), "Stock", "InTransit", "Planned", "RequiredToday",
                 "ConsumedToday", "RequiredYesterday", "ConsumedYesterday", "LastPrice");
         foreach (var enterprise in node["Enterprises"]!.AsArray())
             Trim(enterprise!.AsObject(), "Stock", "InTransit", "Price", "LastInputPrice", "UnmetToday", "UnmetYesterday");

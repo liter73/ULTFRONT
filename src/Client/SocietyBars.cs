@@ -18,6 +18,7 @@ public partial class SocietyBars : Control
     private const float RowHeight = 34, BarHeight = 6, FontSize = 12;
 
     private SocietyView? _view;
+    private int[] _mood = [];
     public int Selected { get; private set; } = (int)SocialCategory.Proletariat;
     public event Action<int>? SelectedChanged;
 
@@ -28,7 +29,7 @@ public partial class SocietyBars : Control
         SizeFlagsHorizontal = SizeFlags.ExpandFill;
     }
 
-    public void Show(SocietyView view) { _view = view; QueueRedraw(); }
+    public void Show(SocietyView view, int[] mood) { _view = view; _mood = mood; QueueRedraw(); }
 
     /// <summary>Selects a category as a click would (also used by the scene checks).</summary>
     public void Select(int category)
@@ -57,7 +58,7 @@ public partial class SocietyBars : Control
         int row = RowAt(atPosition);
         if (_view is null || row < 0 || row >= Names.Length) return "";
         var c = _view.Categories[row];
-        return $"{Names[row]}: {c.Population:#,0} чел.\nдоля населения {Pct(c.PopulationPermille)}\nдоля влияния {Pct(c.InfluencePermille)}";
+        return $"{Names[row]}: {c.Population:#,0} чел.\nдоля населения {Pct(c.PopulationPermille)}\nдоля влияния {Pct(c.InfluencePermille)}" + (c.Population > 0 ? $"\nнастроение {_mood[row] / 10}%" : "");
     }
 
     public override void _Draw()
@@ -73,6 +74,12 @@ public partial class SocietyBars : Control
             bool empty = c.Population == 0 && c.InfluencePermille == 0;
             var ink = empty ? TextSecondary : TextPrimary;
             DrawString(font, new Vector2(4, top + 13), Names[k], HorizontalAlignment.Left, width * 0.6f, (int)FontSize, ink);
+            // Mood: a coloured dot and its number between the name and the shares.
+            if (c.Population > 0)
+            {
+                DrawCircle(new Vector2(width * 0.52f, top + 9), 4, ColonyView.MoodColor(_mood[k]));
+                DrawString(font, new Vector2(width * 0.52f + 8, top + 13), $"{_mood[k] / 10}", HorizontalAlignment.Left, -1, (int)FontSize, TextPrimary);
+            }
             string values = empty ? "нет основы" : $"{Pct(c.PopulationPermille)} · {Pct(c.InfluencePermille)}";
             DrawString(font, new Vector2(0, top + 13), values, HorizontalAlignment.Right, width - 4, (int)FontSize, TextSecondary);
             // Recessive track, then the two bars anchored at the left edge.
