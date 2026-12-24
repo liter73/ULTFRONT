@@ -99,12 +99,33 @@
     "inputStockHours": 48, "householdBufferHours": 48,
     "wageStepPermille": 30, "minWagePerHour": 8, "startWagePerHour": 15
   },
-  "fiscal": {"profitTaxPermille": 200, "incomeTaxPermille": 100, "publicSpendingPermille": 700, "reserveDays": 5, "ownerConsumptionPermille": 500, "livingMinimumPermille": 1000},
+  "fiscal": {"reserveDays": 5, "ownerConsumptionPermille": 500},
   "investors": {"startCapital": 60000, "maxPaybackDays": 365},
   "society": {
     "capitalLeaders": 20, "cityLeaders": 5, "stateEnterpriseDirectors": 2, "leaderWageMultiple": 3,
     "ownersPerPrivateLevel": 10, "stableAfterDays": 30, "influenceWindowDays": 30,
     "influenceWeights": {"income": 1, "property": 1, "administration": 1}, "historyDays": 360
+  },
+  "population": {
+    "childrenPermille": 250, "childDays": 540, "adultDays": 1300, "elderDays": 330, "lifePacePermille": 1000, "migrantCash": 3,
+    "housing": {"places": 300, "buildCost": 1200, "buildSteelKg": 3000, "buildHours": 168, "startPlacesPermille": 1200,
+      "startRentPerDay": 20, "minRentPerDay": 8, "rentStepPermille": 10, "maxRentPermilleOfIncome": 250},
+    "skillByLevel": [150, 400, 650, 900], "healthByLevel": [250, 550, 750, 900], "orderByLevel": [250, 600, 780, 950],
+    "policyCooldownDays": 10,
+    "policies": [
+      {"kind": "incomeTax", "default": 2, "values": [0, 50, 100, 150, 200, 250], "mood": [[-20,30,10,60,20,-10,0,0], [-10,15,5,30,10,0,0,0], [0,0,0,0,0,0,0,0], [0,-20,-10,-40,-10,0,0,0], [0,-50,-30,-90,-30,0,0,0], [0,-90,-60,-150,-60,0,0,0]]},
+      {"kind": "profitTax", "default": 2, "values": [0, 100, 200, 300, 400], "mood": [[0,120,-10,-30,-20,0,0,0], [0,60,0,-10,-10,0,0,0], [0,0,0,0,0,0,0,0], [0,-100,10,20,20,0,0,0], [0,-200,10,40,40,0,0,0]]},
+      {"kind": "socialSpending", "default": 2, "values": [300, 500, 700, 900], "mood": [[40,20,-60,-30,-80,-140,-20,0], [20,10,-30,-15,-40,-70,-10,0], [0,0,0,0,0,0,0,0], [-40,-20,30,20,50,70,10,0]]},
+      {"kind": "benefits", "default": 1, "values": [500, 1000, 1250], "mood": [[0,30,-20,-20,-130,-40,0,0], [0,0,0,0,0,0,0,0], [0,-30,10,-20,80,30,0,0]]},
+      {"kind": "minimumWage", "default": 0, "values": [0, 1000, 1500], "mood": [[0,0,0,0,0,0,0,0], [0,-30,0,40,20,0,0,0], [0,-100,0,90,30,0,0,0]]},
+      {"kind": "workDay", "default": 1, "values": [870, 1000, 1120], "mood": [[0,-80,40,90,20,30,20,0], [0,0,0,0,0,0,0,0], [0,70,-60,-130,-30,-50,-20,0]]},
+      {"kind": "migration", "default": 2, "values": [0, 400, 1000, 1600], "mood": [[-10,-50,-40,30,30,0,20,0], [0,-15,-10,15,15,0,10,0], [0,0,0,0,0,0,0,0], [-10,30,10,-50,-60,0,-20,0]]},
+      {"kind": "education", "default": 1, "values": [0, 2, 4, 7], "mood": [[0,0,-200,-30,-20,-90,0,0], [0,0,0,0,0,0,0,0], [0,0,80,20,10,40,0,0], [0,0,140,40,20,80,0,0]]},
+      {"kind": "health", "default": 1, "values": [0, 2, 4, 7], "mood": [[0,0,-150,-60,-60,-140,0,0], [0,0,0,0,0,0,0,0], [0,0,60,30,30,60,0,0], [0,0,110,60,60,110,0,0]]},
+      {"kind": "order", "default": 1, "values": [0, 2, 3, 5], "mood": [[-40,-60,10,0,20,0,-200,0], [0,0,0,0,0,0,0,0], [20,20,-10,0,-20,0,60,0], [40,40,-80,-40,-90,0,140,0]]}
+    ],
+    "situations": {"angryPermille": 300, "angryDays": 5, "cooldownDays": 150, "strikeDays": 10, "riotDays": 8, "flightDays": 15, "intrigueDays": 12,
+      "epidemicDays": 25, "shipDays": 10, "brainDrainDays": 20, "upswingDays": 15, "upswingPermille": 640, "shipChancePermille": 8, "quietDays": 20}
   },
   "finance": {"journalDays": 30, "paymentHistoryLimit": 8192},
   "galactic": {"deliveryHours": 120, "dailyTurnover": 1000},

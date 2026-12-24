@@ -49,7 +49,7 @@ public sealed record TransportRules(long OffroadPerTonneKm, long RoadPerTonneKm,
     long RoadCapacityKgPerHour, long RoadCostPerKm, long RoadSteelKgPerKm, int RoadBuildHoursPer100Km, double SnapKm, double MaxRoadKm);
 public sealed record MarketRules(int PriceStepPermille, int TargetStockHours, int IdleStockHours, int MaxStockHours, int GalacticUrgencyHours, int FloorPermilleOfCost,
     int InputStockHours, int HouseholdBufferHours, int WageStepPermille, long MinWagePerHour, long StartWagePerHour);
-public sealed record FiscalRules(int ProfitTaxPermille, int IncomeTaxPermille, int PublicSpendingPermille, int ReserveDays, int OwnerConsumptionPermille, int LivingMinimumPermille);
+public sealed record FiscalRules(int ReserveDays, int OwnerConsumptionPermille);
 public sealed record InvestorRules(long StartCapital, int MaxPaybackDays);
 /// <summary>How much each influence channel weighs in the overall influence share (relative weights, see docs/rules/society.md).</summary>
 public sealed record InfluenceWeights(int Income, int Property, int Administration);
@@ -76,7 +76,7 @@ public sealed record StartRules(string Name, double LatitudeDeg, double Longitud
 public sealed record ColonyConfig(int SchemaVersion, string Units, ulong Seed, double PlanetRadiusKm,
     GoodDefinition[] Goods, BasinRule[] Basins, LandRules Land, EnterpriseType[] Enterprises,
     NeedDefinition[] Needs, TierDefinition[] Tiers, CityRules City, TransportRules Transport, MarketRules Market,
-    FiscalRules Fiscal, InvestorRules Investors, SocietyRules Society, FinanceRules Finance, GalacticRules Galactic, NeighborRules Neighbors, StartRules Start, int[] Speeds)
+    FiscalRules Fiscal, InvestorRules Investors, SocietyRules Society, PopulationRules Population, FinanceRules Finance, GalacticRules Galactic, NeighborRules Neighbors, StartRules Start, int[] Speeds)
 {
     public bool NaturalLandscape { get; init; } = true;
     public PlanetClimate Climate { get; init; } = new();
@@ -201,8 +201,10 @@ public sealed record ColonyConfig(int SchemaVersion, string Units, ulong Seed, d
             m.FloorPermilleOfCost is > 0 and <= 2000 && m.InputStockHours > 0 && m.HouseholdBufferHours >= 0 &&
             m.WageStepPermille is > 0 and <= 500 && m.MinWagePerHour > 0 && m.StartWagePerHour >= m.MinWagePerHour, "market rules are out of range.");
         var f = Fiscal;
-        Require(f.ProfitTaxPermille is >= 0 and <= 1000 && f.IncomeTaxPermille is >= 0 and <= 1000 && f.PublicSpendingPermille is >= 0 and <= 1000 &&
-            f.ReserveDays > 0 && f.OwnerConsumptionPermille is >= 0 and <= 1000 && f.LivingMinimumPermille is >= 0 and <= 1000, "fiscal rules are out of range.");
+        Require(f.ReserveDays > 0 && f.OwnerConsumptionPermille is >= 0 and <= 1000, "fiscal rules are out of range.");
+        string? problem = Population.Problem();
+        Require(problem is null, "population: " + problem + ".");
+        Require(Population.Policies.Take(4).All(p => p.Values.All(v => v <= (p.Kind == PolicyKind.Benefits ? 2000 : 1000))), "taxes and social spending are shares of a whole.");
         var so = Society;
         Require(so.CapitalLeaders >= 1 && so.CityLeaders >= 1 && so.StateEnterpriseDirectors >= 0 && so.LeaderWageMultiple is >= 1 and <= 20 &&
             so.OwnersPerPrivateLevel >= 1 && so.StableAfterDays is >= 1 and <= 365 && so.InfluenceWindowDays is >= 1 and <= 365 &&

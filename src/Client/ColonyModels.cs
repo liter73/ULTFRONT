@@ -227,6 +227,7 @@ public sealed class ColonyModels
     private void AddProject(ProjectView p)
     {
         var scaffold = Mat("e7a04a", 0.45f);
+        if (p.Kind == ProjectKind.Housing) return; // stands inside its city
         if (p.Kind == ProjectKind.Road) { _root.AddChild(Ribbon("RoadProject" + p.Id, p.Position, p.End, 0.3f, scaffold)); return; }
         var node = Anchor("Project" + p.Id, p.Position);
         Box(node, new Vector3(1.0f, 0.6f, 1.0f), Vector3.Zero, scaffold);

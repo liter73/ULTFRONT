@@ -12,7 +12,8 @@ public enum MoneyReason
 {
     Endowment, ColonistSavings, Sale, Import, Haulage, Wages, IncomeTax, ProfitTax, StateProfit, OwnerIncome, CapitalIncome,
     PublicSpending, LeaderSalary, Subsidy, CapitalInjection, LandSale, ConstructionWork, ColonyFounding, ConstructionReserve,
-    ConstructionTopUp, ConstructionRefund, WorkingCapital, RegionalAid, Export, UnemploymentBenefit, Emission
+    ConstructionTopUp, ConstructionRefund, WorkingCapital, RegionalAid, Export, UnemploymentBenefit, Emission,
+    Rent, PublicSalary, SpecialGrant, Corruption, MigrantSavings, CapitalFlight, Medicine
 }
 
 /// <summary>All transfers of one day between two accounts for one reason and good, summed (money in milli-credits, goods in grams).</summary>

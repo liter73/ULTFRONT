@@ -25,6 +25,7 @@ public sealed class SocietyTests
     private static ColonyWorld Still() => With(o =>
     {
         o["city"]!["maxGrowthBpPerDay"] = 0; o["city"]!["maxDeclineBpPerDay"] = 0;
+        o["population"]!["lifePacePermille"] = 0; o["population"]!["situations"]!["quietDays"] = 10_000;
         o["market"]!["idleStockHours"] = 20_000; o["market"]!["maxStockHours"] = 20_000;
         // No service firms, which would take on everyone the plants lay off.
         foreach (var type in o["enterprises"]!.AsArray()) if ((string?)type!["site"] == "inCity") type["privateAllowed"] = false;
@@ -45,8 +46,10 @@ public sealed class SocietyTests
         Assert.Equal(0, m.Population[Bourgeoisie]);
         Assert.Equal(capital.Population - capital.LaborForce, m.Population[SocialClass]);
         Assert.Equal(capital.Employed, m.Population[Proletariat]);
-        foreach (var none in new[] { SocialCategory.CreativeClass, SocialCategory.SecurityApparatus, SocialCategory.Army })
-            Assert.Equal(0, m.Population[(int)none]);
+        Assert.Equal(capital.Teachers + capital.Medics, m.Population[(int)SocialCategory.CreativeClass]);
+        Assert.Equal(capital.Police, m.Population[(int)SocialCategory.SecurityApparatus]);
+        Assert.True(capital.Teachers > 0 && capital.Medics > 0 && capital.Police > 0);
+        Assert.Equal(0, m.Population[(int)SocialCategory.Army]);
         Assert.Single(world.State.SocietyHistory);
     }
 

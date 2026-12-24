@@ -102,6 +102,7 @@ public partial class ColonyView : Control
         BuildBuildBar();
         BuildStatePanel();
         BuildSelectionPanel();
+        BuildSituationCard();
         _hintPanel = Panel("Hint", LayoutPreset.TopWide, 351, 48, -328, 82);
         _hintPanel.MouseFilter = MouseFilterEnum.Ignore;
         _hint = new Label { HorizontalAlignment = HorizontalAlignment.Center, AutowrapMode = TextServer.AutowrapMode.WordSmart, MouseFilter = MouseFilterEnum.Ignore };
@@ -164,7 +165,7 @@ public partial class ColonyView : Control
         row.AddChild(new Control { SizeFlagsHorizontal = SizeFlags.ExpandFill });
         _treasury = new Label { TooltipText = "Казна государства", MouseFilter = MouseFilterEnum.Pass };
         row.AddChild(_treasury);
-        _population = new Label { TooltipText = "Население всех городов", MouseFilter = MouseFilterEnum.Pass };
+        _population = new Label { TooltipText = "Население всех городов и настроение жителей", MouseFilter = MouseFilterEnum.Pass };
         row.AddChild(_population);
         row.AddChild(MakeButton("Государство", ToggleStatePanel));
         row.AddChild(MakeButton("Сохр.", Save, "Сохранить игру"));
@@ -224,6 +225,7 @@ public partial class ColonyView : Control
                 "прибыль — владельцам, казне — налог на прибыль.";
         });
         BuildSocietyTab(tabs);
+        BuildPeopleTabs(tabs);
     }
 
     /// <summary>Opens or closes the state panel; an opened panel is filled at once, even while the game is paused.</summary>
@@ -252,7 +254,7 @@ public partial class ColonyView : Control
         MoneyReason.Haulage => "перевозка",
         MoneyReason.Wages => "зарплата",
         MoneyReason.RegionalAid => "региональная помощь",
-        MoneyReason.Export => "экспорт стали",
+        MoneyReason.Export => "экспорт",
         MoneyReason.IncomeTax => "подоходный налог",
         MoneyReason.ProfitTax => "налог на прибыль",
         MoneyReason.StateProfit => "перечисления госпредприятий",
@@ -267,6 +269,13 @@ public partial class ColonyView : Control
         MoneyReason.LandSale => "земля",
         MoneyReason.ConstructionWork => "строительные работы",
         MoneyReason.ColonyFounding => "набор и доставка колонистов",
+        MoneyReason.Rent => "аренда жилья",
+        MoneyReason.PublicSalary => "зарплата учителей, врачей и полиции",
+        MoneyReason.SpecialGrant => "особые выплаты казны",
+        MoneyReason.Corruption => "украдено чиновниками",
+        MoneyReason.MigrantSavings => "сбережения уехавших",
+        MoneyReason.CapitalFlight => "вывоз капитала",
+        MoneyReason.Medicine => "лекарства",
         MoneyReason.WorkingCapital => "оборотные средства нового предприятия",
         _ => "резерв стройки"
     };
@@ -408,11 +417,11 @@ public partial class ColonyView : Control
     {
         SocialCategory.Elite => "Руководство колонии и городов, директора государственных предприятий.",
         SocialCategory.Bourgeoisie => "Владельцы и управляющие частных предприятий.",
-        SocialCategory.CreativeClass => "Учёные, инженеры, люди культуры. Появится вместе с образованием и наукой.",
+        SocialCategory.CreativeClass => "Учителя и врачи. Их число вы задаёте на вкладке «Законы».",
         SocialCategory.Proletariat => $"Рабочие, которые держатся на работе не меньше {Config.Society.StableAfterDays} суток.",
         SocialCategory.Precariat => "Недавно нанятые и безработные.",
         SocialCategory.SocialClass => "Не работающие: дети, пожилые, иждивенцы.",
-        SocialCategory.SecurityApparatus => "Полиция и спецслужбы. Появится вместе с полицией.",
+        SocialCategory.SecurityApparatus => "Полиция. Её численность вы задаёте на вкладке «Законы».",
         _ => "Военнослужащие. Появится, когда войска будут связаны с колониями."
     };
 
@@ -450,14 +459,14 @@ public partial class ColonyView : Control
         var view = s.Society;
         int k = _societyBars.Selected;
         var c = view.Categories[k];
-        _societyBars.Show(view);
+        _societyBars.Show(view, s.People.CategoryMood);
         _societyHistory.Show(view, k);
         long change = c.Population - c.PopulationWindowAgo;
         string cities = string.Join(" · ", s.Cities.Select((city, i) => $"{city.Name} {N(c.ByCity[i])}"));
         string income = string.Join(" · ", c.IncomeBySource.Select((v, i) => $"{SourceNames[i]} {Cr(v)}"));
         string channels = string.Join(" · ", c.Channels.Select((v, i) =>
             $"{ChannelNames[i]} {(view.ChannelTotals[i] > 0 ? SocietyBars.Pct((int)((Int128)v * 1000 / view.ChannelTotals[i])) : "—")}"));
-        _societyDetail.Text = $"{SocietyBars.Names[k].ToUpperInvariant()}\n{CategoryText(c.Category)}\n\n" +
+        _societyDetail.Text = $"{SocietyBars.Names[k].ToUpperInvariant()}\n{CategoryText(c.Category)}\n\n{(c.Population > 0 ? ReasonsText(s, k) + "\n\n" : "")}" +
             $"Численность: {N(c.Population)} ({SocietyBars.Pct(c.PopulationPermille)}), за {view.WindowDays} сут " +
             (change == 0 ? "без изменений" : change > 0 ? $"+{N(change)}" : $"−{N(-change)}") + $"\nПо городам: {cities}\n" +
             $"Доходы семей за {view.WindowDays} сут: {income}\nВлияние {SocietyBars.Pct(c.InfluencePermille)}; доля в каналах: {channels}";
@@ -493,7 +502,7 @@ public partial class ColonyView : Control
 
     public bool BlocksPointer(Vector2 point)
     {
-        foreach (var panel in new[] { _top, _build, _statePanel, _selection })
+        foreach (var panel in new[] { _top, _build, _statePanel, _selection, _situation })
             if (panel.Visible && panel.GetGlobalRect().HasPoint(point)) return true;
         return false;
     }
@@ -567,6 +576,7 @@ public partial class ColonyView : Control
                     : $"  нужно {N(n.RequiredKg)} кг/сут · запас {N(n.StockKg)} кг · {n.PriceMilli} кр/т"))) +
                 "\n\nЖители сами покупают товары у предприятий, выбирая самое дешёвое предложение с учётом доставки.";
         });
+        AddCitizensTab(id);
         var overview = _selectionTabs.GetChild<ScrollContainer>(0).GetChild<VBoxContainer>(0);
         overview.AddChild(MakeButton("Управление регионом",()=>{SetLayer(2); Select(ColonyPick.Area,id);}));
         _cityEnterprises = Tab("Предприятия", s => s.Cities.Any(c => c.Id == id)
@@ -770,6 +780,7 @@ public partial class ColonyView : Control
         EnterpriseStatus.Maintenance => "требуется ремонт",
         EnterpriseStatus.ResourceRecovering => "восстановление природного запаса",
         EnterpriseStatus.Suspended => "приостановлено владельцем",
+        EnterpriseStatus.Strike => "забастовка",
         _ => status.ToString()
     };
 
@@ -903,7 +914,9 @@ public partial class ColonyView : Control
         _clock.Text = $"День {s.Day}, {s.HourOfDay:00}:00";
         foreach (var (button, speed) in _speedButtons) button.SetPressedNoSignal(speed == latest.Speed);
         _treasury.Text = $"Казна {Cr(s.Treasury)}";
-        _population.Text = $"  Нас. {N(s.Population)}  ";
+        _population.Text = $"  Нас. {N(s.Population)} · настр. {Percent(s.People.Mood)}  ";
+        _population.Modulate = MoodColor(s.People.Mood);
+        ShowSituation(s);
         if (latest.Error is { } error) Notice("Симуляция остановлена: " + error);
         IndexBasins(s);
         if (_statePanel.Visible) RefreshState(s);
@@ -960,7 +973,7 @@ public partial class ColonyView : Control
         }
         foreach (var c in s.Cities) Try(ColonyPick.City, c.Id, c.Position, CityPick, 0);
         foreach (var e in s.Enterprises) if (!e.InCity) Try(ColonyPick.Enterprise, e.Id, e.Position, ObjectPick, 2);
-        foreach (var p in s.Projects) if (p.Kind != ProjectKind.Road) Try(ColonyPick.Project, p.Id, p.Position, ObjectPick, 2);
+        foreach (var p in s.Projects) if (p.Kind is not (ProjectKind.Road or ProjectKind.Housing)) Try(ColonyPick.Project, p.Id, p.Position, ObjectPick, 2);
         if (best.Item1 != ColonyPick.None) return best;
         if (roads)
         {
@@ -1089,7 +1102,7 @@ public partial class ColonyView : Control
         }
         foreach (var p in s.Projects)
         {
-            if (_app.Orbit.Height > 500 || p.Kind == ProjectKind.Road || Point(p.Position) is not Vector2 at) continue;
+            if (_app.Orbit.Height > 500 || p.Kind is ProjectKind.Road or ProjectKind.Housing || Point(p.Position) is not Vector2 at) continue;
             if (close && !(SelectedKind == ColonyPick.Project && SelectedId == p.Id)) continue;
             float progress = p.SteelRequiredKg == 0 ? 1 : (float)p.SteelDeliveredKg / p.SteelRequiredKg;
             DrawCircle(at, 9, outline);

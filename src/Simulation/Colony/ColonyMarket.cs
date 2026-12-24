@@ -276,9 +276,11 @@ public sealed partial class ColonyWorld
 
     private long NeedPerDay(City city, int g)
     {
-        for (int n = 0; n < Config.Needs.Length; n++)
-            if (needGood[n] == g) return checked(city.Population * Config.Needs[n].GramsPerCapitaDay[city.Tier]);
-        return 0;
+        int n = Array.IndexOf(needGood, g);
+        if (n < 0) return 0;
+        long sum = 0;
+        for (int i = 0; i < FamilyCount; i++) sum = checked(sum + NeedPerDay(city, i, n));
+        return sum;
     }
 
     private void Buy(int g, Buyer buyer, List<Enterprise> sellers, long? galactic)
@@ -368,6 +370,8 @@ public sealed partial class ColonyWorld
             case BuyerKind.City:
             {
                 var city = CityById(buyer.Id)!;
+                long[] parts = Charge(city, g, grams, pay + (city.Id == haulers.Id ? 0 : fee));
+                for (int i = 0; i < FamilyCount; i++) city.Families[i].Ordered[g] += parts[i];
                 city.Planned[g] -= Math.Min(city.Planned[g], grams);
                 city.InTransit[g] += grams;
                 // Residents hauling their own purchases pay nobody for it, so their plans must not set that money aside.
@@ -416,8 +420,10 @@ public sealed partial class ColonyWorld
                 {
                     var c = CityById(s.BuyerId)!;
                     c.InTransit[s.Good] -= s.Grams;
+                    long arrived = 0;
                     foreach (var lot in s.Lots)
-                        if (Expired(lot, s.Good)) Spoil(s.Good, lot.Grams); else AddStock(c.Stock, c.Lots, s.Good, lot);
+                        if (Expired(lot, s.Good)) Spoil(s.Good, lot.Grams); else { AddStock(c.Stock, c.Lots, s.Good, lot); arrived += lot.Grams; }
+                    Receive(c, s.Good, s.Grams, arrived);
                     break;
                 }
                 case BuyerKind.Enterprise:

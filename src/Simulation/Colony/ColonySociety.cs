@@ -12,7 +12,16 @@ public enum IncomeSource { Labor, Capital, Salary, Transfer }
 public enum InfluenceChannel { Income, Property, Administration }
 
 /// <summary>One closed day of the society: people per category, influence share per category (permille), and job transitions.</summary>
-public sealed record SocietyDay(long Day, long[] Population, int[] InfluencePermille, long Hired, long Stabilized, long LostStable);
+public sealed record SocietyDay(long Day, long[] Population, int[] InfluencePermille, long Hired, long Stabilized, long LostStable)
+{
+    /// <summary>Mood per category and support of the government, permille; empty and zero in records of older saves.</summary>
+    public int[] Mood { get; init; } = [];
+    public int Support { get; init; }
+    public long Born { get; init; }
+    public long Died { get; init; }
+    public long Arrived { get; init; }
+    public long Left { get; init; }
+}
 
 /// <summary>
 /// Society of the whole colony measured from the current state. Channels[channel][category] are the raw channel values in
@@ -51,7 +60,7 @@ public sealed partial class ColonyWorld
             .Sum(e => checked((types[e.Type].OwnersPerLevel ?? Config.Society.OwnersPerPrivateLevel) * e.Level));
 
     private static long Recent(City city) => city.RecentByDay.Sum();
-    private static long Unemployed(City city) => city.LaborForce - city.Leaders - city.Owners - city.Employed;
+    private static long Unemployed(City city) => city.LaborForce - city.Leaders - city.Owners - PublicStaff(city) - city.Employed;
 
     /// <summary>
     /// Brings the stable/recent split in line with the new number of employed: new jobs start recent; lost jobs go
@@ -85,13 +94,15 @@ public sealed partial class ColonyWorld
         var p = new long[CategoryCount];
         p[(int)SocialCategory.Elite] = city.Leaders;
         p[(int)SocialCategory.Bourgeoisie] = city.Owners;
+        p[(int)SocialCategory.CreativeClass] = city.Teachers + city.Medics;
+        p[(int)SocialCategory.SecurityApparatus] = city.Police;
         p[(int)SocialCategory.Proletariat] = city.StableWorkers;
         p[(int)SocialCategory.Precariat] = Recent(city) + Unemployed(city);
         p[(int)SocialCategory.SocialClass] = city.Population - city.LaborForce;
         return p;
     }
 
-    // ---------- Income attribution (statistics; the money stays in the city's common household account) ----------
+    // ---------- Income attribution (statistics and the families' own money; the account in the ledger is the city's) ----------
 
     private void Attribute(City city, IncomeSource source, long amount)
     {
@@ -112,6 +123,7 @@ public sealed partial class ColonyWorld
         long[] parts = Split(amount, weights);
         for (int k = 0; k < CategoryCount; k++)
             city.CategoryIncomeToday[k * SourceCount + (int)source] = checked(city.CategoryIncomeToday[k * SourceCount + (int)source] + parts[k]);
+        Credit(city, parts);
     }
 
     /// <summary>Divides a nonnegative amount by nonnegative weights exactly (largest remainder, lower index first on ties).
@@ -202,7 +214,12 @@ public sealed partial class ColonyWorld
         societyMeasure = null;
         var m = MeasureSociety();
         long day = State.Hour / HoursPerDay;
-        State.SocietyHistory.Add(new SocietyDay(day, m.Population, m.InfluencePermille, State.HiredToday, State.StabilizedToday, State.LostStableToday));
+        State.SocietyHistory.Add(new SocietyDay(day, m.Population, m.InfluencePermille, State.HiredToday, State.StabilizedToday, State.LostStableToday)
+        {
+            Mood = Enumerable.Range(0, CategoryCount).Select(CategoryMood).ToArray(), Support = Support(),
+            Born = State.Cities.Sum(c => c.Vitals.Born), Died = State.Cities.Sum(c => c.Vitals.Died),
+            Arrived = State.Cities.Sum(c => c.Vitals.Arrived), Left = State.Cities.Sum(c => c.Vitals.Left)
+        });
         long keepAllFrom = day - Config.Society.HistoryDays;
         State.SocietyHistory.RemoveAll(d => d.Day < keepAllFrom && d.Day % 30 != 0);
         State.HiredToday = 0; State.StabilizedToday = 0; State.LostStableToday = 0;
@@ -283,6 +300,9 @@ public sealed partial class ColonyWorld
                 throw new InvalidOperationException($"City {city.Name}: social categories do not add up to the population.");
             if (city.CategoryIncomeToday.Sum() != city.IncomeToday)
                 throw new InvalidOperationException($"City {city.Name}: attributed income differs from household income.");
+            if (city.Children < 0 || city.Elders < 0 || city.StateHomes < 0 || city.PrivateHomes < 0 || city.Families.Length != FamilyCount ||
+                city.Families.Any(f => f.People < 0 || f.Cash < 0 || f.Stock.Any(v => v < 0) || f.Ordered.Any(v => v < 0) || f.Planned.Any(v => v < 0)))
+                throw new InvalidOperationException($"City {city.Name}: ages, homes or families out of range.");
         }
     }
 }

@@ -84,7 +84,9 @@ public sealed partial class ColonyWorld
         var start = config.Start;
         Dir capitalAt = world.Terrain.LandingSite(Dir.FromLatLon(start.LatitudeDeg, start.LongitudeDeg));
         BasinGenerator.Generate(world, capitalAt, new RandomStreams(worldSeed));
+        world.InitPolicies();
         var capital = world.AddCity(start.Name, capitalAt, start.Population);
+        (capital.Children, capital.Elders) = world.SettledAges(capital.Population);
         world.Pay(Ledger.Galaxy, Ledger.Treasury, Credits(start.Treasury), MoneyReason.Endowment);
         world.Pay(Ledger.Galaxy, Ledger.Investors, Credits(config.Investors.StartCapital), MoneyReason.Endowment);
         world.Pay(Ledger.Galaxy, Ledger.CityAccount(capital.Id), Credits(start.HouseholdCash), MoneyReason.Endowment);
@@ -122,6 +124,7 @@ public sealed partial class ColonyWorld
         // The founders arrive with settled jobs: the starting workforce counts as stable, later hires start recent.
         capital.StableWorkers += Recent(capital);
         Array.Clear(capital.RecentByDay);
+        world.Regroup(capital);
         state.HiredToday = 0;
         world.PlanHouseholds();
         world.Log($"Основана колония «{capital.Name}», население {capital.Population}.");
@@ -151,11 +154,12 @@ public sealed partial class ColonyWorld
         var city = new City
         {
             Id = NextId(), Name = name, Position = at, Population = population, FoundedHour = State.Hour,
-            Stock = Goods(), InTransit = Goods(), Planned = Goods(), ConsumeCarry = Goods(), RequiredToday = Goods(),
+            Stock = Goods(), InTransit = Goods(), Planned = Goods(), RequiredToday = Goods(),
             ConsumedToday = Goods(), RequiredYesterday = Goods(), ConsumedYesterday = Goods(),
             LastPrice = State.MarketPrice.ToArray()
         };
         InitSociety(city);
+        InitPopulation(city, population / 5, 0);
         State.Cities.Add(city);
         NewRegion(city);
         return city;
@@ -379,6 +383,14 @@ public sealed partial class ColonyWorld
                     Pay(account, ownerAccount, State.Ledger.Balance(account), MoneyReason.ConstructionRefund);
                     Log($"Открыта {p.Name.ToLowerInvariant()}.");
                     break;
+                case ProjectKind.Housing:
+                {
+                    var city = CityById(p.CityId)!;
+                    if (p.Owner == Owner.State) city.StateHomes += Rules.Housing.Places; else city.PrivateHomes += Rules.Housing.Places;
+                    Pay(account, ownerAccount, State.Ledger.Balance(account), MoneyReason.ConstructionRefund);
+                    if (p.Owner == Owner.State) Log($"Заселён новый квартал в городе «{city.Name}»: {Rules.Housing.Places} мест.");
+                    break;
+                }
                 case ProjectKind.Upgrade:
                 {
                     Pay(account, ownerAccount, State.Ledger.Balance(account), MoneyReason.ConstructionRefund);
@@ -497,6 +509,8 @@ public sealed partial class ColonyWorld
         if (state.GoodIds == null || !state.GoodIds.SequenceEqual(config.Goods.Select(g => g.Id)))
             throw new ArgumentException("Состав или порядок товаров изменился. Нужна миграция сохранения.");
         var world = new ColonyWorld(config, state);
+        bool legacyPopulation = state.SchemaVersion < 11;
+        if (legacyPopulation) world.MigratePopulation();
         if (legacy && state.Regions.Count == 0)
         {
             foreach(var c in state.Cities) world.NewRegion(c);
@@ -517,6 +531,7 @@ public sealed partial class ColonyWorld
             state.Basins.Any(b => b.InitialGrams.Length != b.Cells.Length || b.RemainingGrams.Length != b.Cells.Length || b.Owners.Length != b.Cells.Length) ||
             state.Neighbors.Any(n => !Ok(n.Imported) || n.Imported.Any(v => v < 0) || n.PaidYesterday < 0) ||
             state.Cities.Any(c => !Ok(c.Stock) || !Ok(c.InTransit) || !Ok(c.Planned) || !Ok(c.LastPrice)) ||
+            !world.PopulationFits() ||
             state.Enterprises.Any(e => !world.types.ContainsKey(e.Type) || !Ok(e.Stock) || !Ok(e.Price) || !Ok(e.InTransit) || !Ok(e.UnmetToday)) ||
             state.StateIncomeLog.Length != so.InfluenceWindowDays || state.SocietyHistory.Any(d => d.Population.Length != CategoryCount || d.InfluencePermille.Length != CategoryCount) ||
             state.Cities.Any(c => c.RecentByDay.Length != so.StableAfterDays || c.CategoryIncomeToday.Length != width || c.IncomeLog.Length != width * so.InfluenceWindowDays) ||
@@ -525,11 +540,36 @@ public sealed partial class ColonyWorld
             throw new ArgumentException("Colony save does not match the current config.");
         if (legacyAccounting) world.MigrateAccounting();
         if (legacyInventory) world.MigrateInventory();
+        if (legacyPopulation) foreach (var city in state.Cities) world.Regroup(city);
         state.SchemaVersion = ColonyState.CurrentSchemaVersion;
         world.CheckInvariants();
         world.CheckAccountingHistory();
         world.routes.Clear();
         return world;
+    }
+
+    /// <summary>Saves before version 11 knew only the number of residents: ages, homes, families and moods start from the usual values.</summary>
+    private void MigratePopulation()
+    {
+        InitPolicies();
+        State.Situations = [];
+        foreach (var city in State.Cities)
+        {
+            var (children, elders) = SettledAges(city.Population);
+            InitPopulation(city, children, elders);
+        }
+    }
+
+    private bool PopulationFits()
+    {
+        int n = goodCount;
+        return State.Policies?.Length == Rules.Policies.Length && State.PolicyHour?.Length == Rules.Policies.Length &&
+            State.Policies.Zip(Rules.Policies).All(x => x.First >= 0 && x.First < x.Second.Values.Length) &&
+            State.Situations is not null && State.Situations.All(s => Enum.IsDefined(s.Kind) && CityById(s.CityId) is not null) &&
+            State.Cities.All(c => c.LifeCarry?.Length == LifeCarries && c.Mood?.Length == CategoryCount && c.Memory?.Length == CategoryCount &&
+                c.AngryDays?.Length == CategoryCount && c.NextSituation?.Length == SituationKinds && c.Vitals is not null && c.Families?.Length == FamilyCount &&
+                c.Families.All(f => f.Stock?.Length == n && f.Ordered?.Length == n && f.Planned?.Length == n && f.ConsumeCarry?.Length == n &&
+                    f.RequiredToday?.Length == n && f.ConsumedToday?.Length == n));
     }
 
     /// <summary>

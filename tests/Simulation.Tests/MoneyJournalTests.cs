@@ -110,7 +110,7 @@ public sealed class MoneyJournalTests
     {
         var world = ColonyWorlds.New();
         ColonyWorlds.Run(world, 3 * 24);
-        int permille = world.Config.Fiscal.IncomeTaxPermille;
+        int permille = world.PolicyValue(PolicyKind.IncomeTax);
         var day = world.State.Journal[^1].Lines;
         foreach (var e in world.State.Enterprises.Where(e => e.Workers > 0))
         {

@@ -400,6 +400,7 @@ public sealed partial class ColonyWorld
     /// </summary>
     private void InvestPrivately()
     {
+        if (Hour < State.CapitalFrozenUntil) return;
         long capital = State.Ledger.Balance(Ledger.Investors);
         bool Demand(EnterpriseType type) => type.Outputs.Any(o =>
         {
