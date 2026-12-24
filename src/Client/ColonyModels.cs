@@ -57,7 +57,7 @@ public sealed class ColonyModels
         AddOwnedPlots(s);
         foreach (var r in s.Roads) _root.AddChild(Ribbon("Road", r.A, r.B, 0.35f, Mat("55585e")));
         foreach (var p in s.Projects) AddProject(p);
-        foreach (var e in s.Enterprises) AddEnterprise(e);
+        foreach (var e in s.Enterprises) if (!e.InCity) AddEnterprise(e);
         foreach (var c in s.Cities) AddCity(c);
     }
 
@@ -65,7 +65,7 @@ public sealed class ColonyModels
     {
         var b = new StringBuilder().Append(s.Atlas.Terrain.Seed);
         foreach (var c in s.Cities) b.Append('c').Append(c.Id).Append(':').Append(c.Population / 400).Append(':').Append(c.Tier);
-        foreach (var e in s.Enterprises) b.Append('e').Append(e.Id).Append(':').Append(e.Level);
+        foreach (var e in s.Enterprises) if (!e.InCity) b.Append('e').Append(e.Id).Append(':').Append(e.Level);
         foreach (var p in s.Plots) if (p.Owner != Owner.State) b.Append('o').Append(p.Cell);
         foreach (var p in s.Projects) b.Append('p').Append(p.Id);
         foreach (var r in s.Roads) b.Append('r').Append(r.Id);

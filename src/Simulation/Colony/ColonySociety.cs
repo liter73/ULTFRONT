@@ -47,7 +47,8 @@ public sealed partial class ColonyWorld
 
     /// <summary>Owners and managers grow with the size (levels) of the private enterprises tied to the city.</summary>
     private long DesiredOwners(City city) =>
-        checked(Config.Society.OwnersPerPrivateLevel * State.Enterprises.Where(e => e.CityId == city.Id && e.Owner == Owner.Private).Sum(e => (long)e.Level));
+        State.Enterprises.Where(e => e.CityId == city.Id && e.Owner == Owner.Private)
+            .Sum(e => checked((types[e.Type].OwnersPerLevel ?? Config.Society.OwnersPerPrivateLevel) * e.Level));
 
     private static long Recent(City city) => city.RecentByDay.Sum();
     private static long Unemployed(City city) => city.LaborForce - city.Leaders - city.Owners - city.Employed;

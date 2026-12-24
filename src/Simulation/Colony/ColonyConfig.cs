@@ -7,8 +7,8 @@ using System.Text.Json.Serialization;
 
 namespace Ultfront.Simulation.Colony;
 
-public enum GoodKind { Resource, Food, Processed }
-public enum EnterpriseSite { Basin, NearCity }
+public enum GoodKind { Resource, Food, Processed, Service }
+public enum EnterpriseSite { Basin, NearCity, InCity }
 public enum ResourceGroup { Basic, Moderate, Rare }
 
 public sealed record GoodDefinition(string Id, string Name, GoodKind Kind, long? GalacticPrice)
@@ -33,8 +33,14 @@ public sealed record EnterpriseType(string Id, string Name, EnterpriseSite Site,
     public int WearPerCycle { get; init; } = 40; // thousandths of one condition permille
     public long MaintenanceSteelKg { get; init; } = 5;
     public RenewableRule? Renewable { get; init; }
+    /// <summary>Owners and managers per level; null means the general society rule.</summary>
+    public long? OwnersPerLevel { get; init; }
 }
-public sealed record NeedDefinition(string Good, bool Basic, long[] GramsPerCapitaDay, int ComfortPermille);
+public sealed record NeedDefinition(string Good, bool Basic, long[] GramsPerCapitaDay, int ComfortPermille)
+{
+    /// <summary>Counts towards the living minimum although people can go without it.</summary>
+    public bool LivingMinimum { get; init; }
+}
 public sealed record TierDefinition(string Name, long MinPopulation, int MinWellbeingPermille);
 public sealed record CityRules(long FoundCost, long FoundSteelKg, int FoundBuildHours, long Colonists, long ColonistCash,
     Flow[] ColonistStock, double MinDistanceKm, double CommuteKm, int LaborSharePermille, int MaxGrowthBpPerDay,
@@ -126,6 +132,9 @@ public sealed record ColonyConfig(int SchemaVersion, string Units, ulong Seed, d
         foreach (var g in Goods)
             Require(!string.IsNullOrWhiteSpace(g.Id) && !string.IsNullOrWhiteSpace(g.Name) &&
                 (g.GalacticPrice is null || g.GalacticPrice > 0) && g.ShelfLifeHours >= 0, $"good {g.Id}: invalid price or shelf life.");
+        foreach (var g in Goods.Where(g => g.Kind == GoodKind.Service))
+            Require(g.GalacticPrice is null && g.ShelfLifeHours == 0 && Basins.All(b => b.Good != g.Id) &&
+                City.ColonistStock.Concat(Start.Stock).All(f => f.Good != g.Id), $"service {g.Id} cannot be imported, mined or stocked.");
         Require(Catalog is not null, "economic catalog is required.");
         Catalog.Validate(Goods);
         var goods = Goods.Select(g => g.Id).ToHashSet();
@@ -155,6 +164,11 @@ public sealed record ColonyConfig(int SchemaVersion, string Units, ulong Seed, d
             Require(e.Site == EnterpriseSite.Basin ? e.Resource is not null && Basins.Any(d => d.Good == e.Resource) &&
                 e.Inputs.Length == 0 && e.Outputs.Length == 1 && e.Outputs[0].Good == e.Resource && e.Renewable is null : e.Resource is null,
                 $"enterprise {e.Id}: invalid natural resource site.");
+            var services = e.Inputs.Concat(e.Outputs).Where(f => Goods.Any(g => g.Id == f.Good && g.Kind == GoodKind.Service)).ToArray();
+            Require(e.Site == EnterpriseSite.InCity ? services.Length == 1 && e.Outputs.Length == 1 && services[0] == e.Outputs[0] &&
+                e.CycleHours == 1 && e.WearPerCycle == 0 && e.MaintenanceSteelKg == 0 && e.Outputs[0].Kg * GramsPerKg * 24 >= e.Workers : services.Length == 0,
+                $"enterprise {e.Id}: a city firm sells exactly one service, others sell none.");
+            Require(e.OwnersPerLevel is null or >= 1, $"enterprise {e.Id}: owners per level must be positive.");
             Require(e.MaxLevel is >= 1 and <= 20 && (e.Site != EnterpriseSite.Basin || e.MaxLevel >= l.StartMineLevel),
                 $"enterprise {e.Id}: invalid expansion limit.");
             Require(e.Renewable is null || (e.Site == EnterpriseSite.NearCity && e.Inputs.Length == 0 &&

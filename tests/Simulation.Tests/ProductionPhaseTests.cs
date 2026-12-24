@@ -121,7 +121,7 @@ public sealed class ProductionPhaseTests
         foreach (var enterprise in node["Enterprises"]!.AsArray())
             Trim(enterprise!.AsObject(), "Stock", "InTransit", "Price", "LastInputPrice", "UnmetToday", "UnmetYesterday");
         var restored = ColonyWorld.Restore(world.Config, JsonSerializer.Deserialize<ColonyState>(node.ToJsonString(), ColonyWorld.SaveOptions())!);
-        Assert.Equal(17, restored.Capital.Stock.Length);
+        Assert.Equal(20, restored.Capital.Stock.Length);
         Assert.Equal(world.Capital.Stock.Take(11), restored.Capital.Stock.Take(11));
         Assert.Equal(world.State.Ledger.Balances.ToArray(), restored.State.Ledger.Balances.ToArray());
         restored.CheckInvariants();

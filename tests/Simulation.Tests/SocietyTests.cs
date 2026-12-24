@@ -26,6 +26,8 @@ public sealed class SocietyTests
     {
         o["city"]!["maxGrowthBpPerDay"] = 0; o["city"]!["maxDeclineBpPerDay"] = 0;
         o["market"]!["idleStockHours"] = 20_000; o["market"]!["maxStockHours"] = 20_000;
+        // No service firms, which would take on everyone the plants lay off.
+        foreach (var type in o["enterprises"]!.AsArray()) if ((string?)type!["site"] == "inCity") type["privateAllowed"] = false;
     });
 
     private static void RunDays(ColonyWorld world, int days) => ColonyWorlds.Run(world, days * 24 - (int)(world.Hour % 24));
@@ -120,10 +122,11 @@ public sealed class SocietyTests
         ColonyWorlds.TemptWithCoal(world);
         ColonyWorlds.Run(world, 8 * 24);
         Assert.Single(world.State.Enterprises, e => e.Owner == Owner.Private && e.Cell != null);
-        long levels = world.State.Enterprises.Where(e => e.Owner == Owner.Private).Sum(e => (long)e.Level);
+        long owners = world.State.Enterprises.Where(e => e.Owner == Owner.Private)
+            .Sum(e => (world.TypeOf(e).OwnersPerLevel ?? world.Config.Society.OwnersPerPrivateLevel) * e.Level);
         var m = world.MeasureSociety();
         Assert.Equal(0, before);
-        Assert.Equal(world.Config.Society.OwnersPerPrivateLevel * levels, m.Population[Bourgeoisie]);
+        Assert.Equal(owners, m.Population[Bourgeoisie]);
         Assert.True(m.Channels[(int)InfluenceChannel.Property][Bourgeoisie] > 0);
         Assert.True(m.InfluencePermille[Bourgeoisie] > 0, "Private property gives its owners influence.");
     }

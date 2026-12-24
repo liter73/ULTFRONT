@@ -215,6 +215,7 @@ public sealed partial class ColonyWorld
         var buyers = new List<Buyer>();
         for (int g = 0; g < goodCount; g++)
         {
+            if (IsService(g)) continue;
             long? galactic = GalacticPrice(g);
             var sellers = State.Enterprises.Where(e => e.Price[g] > 0 && e.Stock[g] > 0).ToList();
             buyers.Clear();
@@ -256,7 +257,7 @@ public sealed partial class ColonyWorld
             if (e.Suspended) continue;
             var type = types[e.Type];
             long input = e.Status is EnterpriseStatus.Depleted or EnterpriseStatus.Overstocked ? 0 :
-                type.Inputs.Where(i => Config.GoodIndex(i.Good) == g).Sum(i => Kg(i.Kg) * e.Level / type.CycleHours);
+                type.Inputs.Where(i => Config.GoodIndex(i.Good) == g).Sum(i => (long)((Int128)Kg(i.Kg) * e.Level * WantedWorkers(e) / Capacity(e)) / type.CycleHours);
             long maintenance = g == steel ? MaintenanceNeed(e) : 0;
             long target = input * (Config.Market.InputStockHours + leadHours) + maintenance;
             long want = target - e.Stock[g] - e.InTransit[g];

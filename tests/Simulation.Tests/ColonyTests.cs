@@ -47,7 +47,7 @@ public sealed class ColonyConfigTests
         Assert.Throws<ArgumentException>(() => ColonyConfig.Parse(root.ToJsonString(), ColonyWorlds.CatalogJson));
     }
 
-    [Fact] public void ShippedConfigIsValid() => Assert.Equal(17, ColonyWorlds.Config.Goods.Length);
+    [Fact] public void ShippedConfigIsValid() => Assert.Equal(20, ColonyWorlds.Config.Goods.Length);
     [Fact] public void SixMineableResources() => Assert.Equal(6, ColonyWorlds.Config.Basins.Length);
     [Fact] public void GuaranteesCannotExceedTheBasinCount() => Rejects(o => o["basins"]![4]!["guaranteeCount"] = 2);
     [Fact] public void MinesNeedRoomForTheStartLevel() => Rejects(o => o["enterprises"]![1]!["maxLevel"] = 1);
@@ -388,14 +388,14 @@ public sealed class ColonyLandTests
         ColonyWorlds.TemptWithCoal(world);
         var project = Assert.Single(world.State.Projects, p => p.Owner == Owner.Private && p.Cell != null);
         Assert.Equal(plot.Cell, project.Cell);
-        ColonyWorlds.Run(world, 8 * 24);
+        for (int day = 0; day < 8 && !world.State.Enterprises.Any(e => e.Owner == Owner.Private && e.Cell != null); day++) ColonyWorlds.Run(world, 24);
         var mine = Assert.Single(world.State.Enterprises, e => e.Owner == Owner.Private && e.Cell != null);
         Assert.Equal(plot.Cell, mine.Cell);
-        // More hands and a lucrative market: the owner expands its own mine.
-        world.Capital.Population = 6000;
-        for (int day = 0; day < 6 && !world.State.Projects.Any(p => p.Kind == ProjectKind.Upgrade); day++) ColonyWorlds.TemptWithCoal(world);
-        var upgrade = Assert.Single(world.State.Projects, p => p.Kind == ProjectKind.Upgrade);
-        Assert.Equal(mine.Id, upgrade.EnterpriseId);
+        // A lucrative market: the owner expands its own mine, taking people from services if need be.
+        Project? Upgrade() => world.State.Projects.SingleOrDefault(p => p.Kind == ProjectKind.Upgrade && p.EnterpriseId == mine.Id);
+        for (int day = 0; day < 14 && Upgrade() is null; day++) ColonyWorlds.TemptWithCoal(world);
+        var upgrade = Upgrade();
+        Assert.NotNull(upgrade);
         Assert.Equal(Owner.Private, upgrade.Owner);
         Assert.False(world.UpgradeEnterprise(mine.Id).Ok, "The player does not expand private mines.");
     }

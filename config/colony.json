@@ -21,7 +21,10 @@
     {"id":"bread","name":"Хлеб","kind":"food","galacticPrice":null,"shelfLifeHours":96},
     {"id":"timber","name":"Круглый лес","kind":"resource","galacticPrice":90,"shelfLifeHours":0},
     {"id":"planks","name":"Пиломатериалы","kind":"processed","galacticPrice":150,"shelfLifeHours":0},
-    {"id":"furniture","name":"Мебель","kind":"processed","galacticPrice":null,"shelfLifeHours":0}
+    {"id":"furniture","name":"Мебель","kind":"processed","galacticPrice":null,"shelfLifeHours":0},
+    {"id":"retail","name":"Торговля","kind":"service","galacticPrice":null},
+    {"id":"household","name":"Бытовые услуги","kind":"service","galacticPrice":null},
+    {"id":"repair","name":"Ремонт","kind":"service","galacticPrice":null}
   ],
   "basins": [
     {"good": "coal", "group": "basic", "minCount": 3, "maxCount": 4, "edgeTonnesPerPlot": 30000, "centerTonnesPerPlot": 120000, "guaranteeCount": 1, "guaranteeMinKm": 5, "guaranteeMaxKm": 30, "othersMinKm": 150},
@@ -57,17 +60,23 @@
     {"id":"bakery","name":"Пекарня","site":"nearCity","resource":null,"workers":150,"inputs":[{"good":"flour","kg":180},{"good":"coal","kg":6}],"outputs":[{"good":"bread","kg":160}],"buildCost":4000,"buildSteelKg":3000,"buildHours":72,"workingCapital":2500,"privateAllowed":true,"maxLevel":3,"cycleHours":2},
     {"id":"forestry","name":"Лесное хозяйство","site":"nearCity","resource":null,"workers":160,"inputs":[],"outputs":[{"good":"timber","kg":250}],"buildCost":4000,"buildSteelKg":3000,"buildHours":72,"workingCapital":2500,"privateAllowed":true,"maxLevel":3,"cycleHours":2,"renewable":{"capacityKg":90000,"regrowthKgPerHour":85,"forest":true}},
     {"id":"sawmill","name":"Лесопилка","site":"nearCity","resource":null,"workers":150,"inputs":[{"good":"timber","kg":240},{"good":"coal","kg":5}],"outputs":[{"good":"planks","kg":160}],"buildCost":4000,"buildSteelKg":3000,"buildHours":72,"workingCapital":2500,"privateAllowed":true,"maxLevel":3,"cycleHours":2},
-    {"id":"furniture-works","name":"Мебельная фабрика","site":"nearCity","resource":null,"workers":180,"inputs":[{"good":"planks","kg":100},{"good":"steel","kg":10},{"good":"coal","kg":4}],"outputs":[{"good":"furniture","kg":85}],"buildCost":4000,"buildSteelKg":3000,"buildHours":72,"workingCapital":2500,"privateAllowed":true,"maxLevel":3,"cycleHours":3}
+    {"id":"furniture-works","name":"Мебельная фабрика","site":"nearCity","resource":null,"workers":180,"inputs":[{"good":"planks","kg":100},{"good":"steel","kg":10},{"good":"coal","kg":4}],"outputs":[{"good":"furniture","kg":85}],"buildCost":4000,"buildSteelKg":3000,"buildHours":72,"workingCapital":2500,"privateAllowed":true,"maxLevel":3,"cycleHours":3},
+    {"id":"shop","name":"Магазины","site":"inCity","resource":null,"workers":40,"inputs":[],"outputs":[{"good":"retail","kg":40}],"buildCost":300,"buildSteelKg":500,"buildHours":24,"workingCapital":200,"privateAllowed":true,"maxLevel":20,"wearPerCycle":0,"maintenanceSteelKg":0,"ownersPerLevel":2},
+    {"id":"household-service","name":"Бытовое обслуживание","site":"inCity","resource":null,"workers":40,"inputs":[{"good":"coal","kg":4}],"outputs":[{"good":"household","kg":40}],"buildCost":300,"buildSteelKg":500,"buildHours":24,"workingCapital":200,"privateAllowed":true,"maxLevel":20,"wearPerCycle":0,"maintenanceSteelKg":0,"ownersPerLevel":2},
+    {"id":"repair-shop","name":"Ремонтные мастерские","site":"inCity","resource":null,"workers":40,"inputs":[{"good":"steel","kg":1}],"outputs":[{"good":"repair","kg":40}],"buildCost":300,"buildSteelKg":500,"buildHours":24,"workingCapital":200,"privateAllowed":true,"maxLevel":20,"wearPerCycle":0,"maintenanceSteelKg":0,"ownersPerLevel":2}
   ],
   "needs": [
     {"good":"food","basic":true,"gramsPerCapitaDay":[1500,1600,1700],"comfortPermille":0},
     {"good":"coal","basic":true,"gramsPerCapitaDay":[2500,3000,3000],"comfortPermille":0},
     {"good":"steel","basic":true,"gramsPerCapitaDay":[80,120,150],"comfortPermille":0},
     {"good":"fuel","basic":false,"gramsPerCapitaDay":[100,300,500],"comfortPermille":0},
-    {"good":"goods","basic":false,"gramsPerCapitaDay":[0,200,400],"comfortPermille":600},
-    {"good":"luxury","basic":false,"gramsPerCapitaDay":[0,0,20],"comfortPermille":400},
+    {"good":"goods","basic":false,"gramsPerCapitaDay":[0,200,400],"comfortPermille":400},
+    {"good":"luxury","basic":false,"gramsPerCapitaDay":[0,0,20],"comfortPermille":200},
     {"good":"bread","basic":false,"gramsPerCapitaDay":[0,80,150],"comfortPermille":0},
-    {"good":"furniture","basic":false,"gramsPerCapitaDay":[0,0,20],"comfortPermille":0}
+    {"good":"furniture","basic":false,"gramsPerCapitaDay":[0,0,20],"comfortPermille":0},
+    {"good":"retail","basic":false,"gramsPerCapitaDay":[1200,2000,2600],"comfortPermille":150,"livingMinimum":true},
+    {"good":"household","basic":false,"gramsPerCapitaDay":[800,1400,2000],"comfortPermille":200,"livingMinimum":true},
+    {"good":"repair","basic":false,"gramsPerCapitaDay":[400,600,900],"comfortPermille":50,"livingMinimum":true}
   ],
   "tiers": [
     {"name": "Колония", "minPopulation": 0, "minWellbeingPermille": 0},

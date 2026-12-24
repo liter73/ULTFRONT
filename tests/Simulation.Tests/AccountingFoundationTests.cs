@@ -29,9 +29,9 @@ public sealed class AccountingFoundationTests
         Assert.Equal(CatalogUnit.License, catalog.Goods.Single(g => g.Id == "g105").Unit);
         Assert.Equal(CatalogUnit.TonneKilometre, catalog.Services.Single(s => s.Id == "s006").Unit);
         Assert.Equal("coal", catalog.Goods.Single(g => g.Id == "g021").ActiveGoodId);
-        Assert.Equal(17, config.Goods.Length);
+        Assert.Equal(20, config.Goods.Length);
         Assert.Equal(6, config.Basins.Length);
-        Assert.Equal(17, ColonyWorlds.New().Capital.Stock.Length);
+        Assert.Equal(20, ColonyWorlds.New().Capital.Stock.Length);
     }
 
     [Theory]

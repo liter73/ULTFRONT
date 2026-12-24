@@ -188,6 +188,7 @@ public partial class ColonyView : Control
         for (int i = 0; i < Config.Enterprises.Length; i++)
         {
             var type = Config.Enterprises[i];
+            if (type.Site == EnterpriseSite.InCity) continue; // opened by private capital only
             popup.AddItem($"{type.Name} — {type.BuildCost:N0} кр{(type.Site == EnterpriseSite.Basin ? " (на участке бассейна)" : "")}", i);
         }
         popup.IdPressed += id => StartTool(ColonyTool.Enterprise, Config.Enterprises[id].Id);
@@ -208,10 +209,10 @@ public partial class ColonyView : Control
         column.AddChild(tabs);
         BuildFinanceTab(tabs);
         AddStateTab(tabs, "Рынок", s => string.Join("\n", s.Goods.Select(g =>
-            $"{g.Name}: {g.MarketPrice} кр/т · продано {N(g.TradedYesterdayKg / 1000)} т" +
+            $"{g.Name}: {Price(g, g.MarketPrice)} · продано {(g.Kind == GoodKind.Service ? N(g.TradedYesterdayKg) + " ч" : N(g.TradedYesterdayKg / 1000) + " т")}" +
             (g.GalacticPrice is long gp ? $" · галактика {gp} кр/т" + (g.ImportedYesterdayKg > 0 ? $", ввезено {N(g.ImportedYesterdayKg / 1000)} т" : "") : ""))) +
             "\n\nЦены — средние по вчерашним сделкам. Галактика продаёт сырьё только тем, у кого оно на исходе; доставка " +
-            $"{Config.Galactic.DeliveryHours / 24} сут.\n\nАктивных товаров: {Config.Goods.Length}. " +
+            $"{Config.Galactic.DeliveryHours / 24} сут.\n\nУслуги меряются часами работы, их нельзя ввезти или запасти. Активных товаров: {Config.Goods.Count(g => g.Kind != GoodKind.Service)}, услуг: {Config.Goods.Count(g => g.Kind == GoodKind.Service)}. " +
             $"Справочник будущих цепочек: {Config.Catalog.Goods.Length} товаров, {Config.Catalog.Services.Length} услуг.");
         AddStateTab(tabs, "Земля", s =>
         {
@@ -353,7 +354,7 @@ public partial class ColonyView : Control
         }
         var v = period.Sectors[_financeSector];
         string Flow(MoneyFlowView f, string arrow) =>
-            $"  • {ReasonName(f.Reason)}{(f.Good >= 0 ? $" ({Config.Goods[f.Good].Name.ToLowerInvariant()}, {Mass(f.Grams)})" : "")} " +
+            $"  • {ReasonName(f.Reason)}{(f.Good >= 0 ? $" ({Config.Goods[f.Good].Name.ToLowerInvariant()}, {Amount(Config.Goods[f.Good], f.Grams)})" : "")} " +
             $"{arrow} {SectorShort[(int)f.Counterpart]}: {Cr(f.Amount)}";
         string List(MoneyFlowView[] flows, string arrow)
         {
@@ -391,8 +392,8 @@ public partial class ColonyView : Control
         string Exact(decimal value) => value.ToString("0.###", CultureInfo.GetCultureInfo("ru-RU"));
         string Line(CashPayment payment)
         {
-            string goods = payment.GoodId is { } good
-                ? $" · {Config.Goods.First(g => g.Id == good).Name}, {Exact(payment.Grams / 1000m)} кг" : "";
+            string goods = Config.Goods.FirstOrDefault(g => g.Id == payment.GoodId) is { } good
+                ? $" · {good.Name}, {Exact(payment.Grams / 1000m)} {(good.Kind == GoodKind.Service ? "ч" : "кг")}" : "";
             return $"#{payment.Id} · {payment.Hour} ч · {ReasonName(payment.Reason)}\n" +
                 $"{Account(payment.From)} → {Account(payment.To)}\n{Exact(payment.Amount / 1000m)} кр{goods}";
         }
@@ -553,7 +554,7 @@ public partial class ColonyView : Control
                 ? $"\n\nСледующий уровень «{Config.Tiers[c.Tier + 1].Name}»: население от {N(Config.Tiers[c.Tier + 1].MinPopulation)} и благополучие от {Config.Tiers[c.Tier + 1].MinWellbeingPermille / 10}%."
                 : "";
             string trend = c.WellbeingPermille >= Config.City.GrowthThresholdPermille ? "растёт" : "сокращается";
-            return $"Население: {N(c.Population)} ({trend})\nБлагополучие: {c.WellbeingPermille / 10}%\nРаботают: {N(c.Employed)} из {N(c.LaborForce)}\n" +
+            return $"Население: {N(c.Population)} ({trend})\nБлагополучие: {c.WellbeingPermille / 10}%\nРаботают: {N(c.Employed)} из {N(c.LaborForce)}, из них в услугах {N(s.Enterprises.Where(e => e.CityId == id && e.InCity).Sum(e => e.Workers))}\n" +
                 $"Деньги жителей: {Cr(c.Cash)}\nВчера доходы {Cr(c.IncomeYesterday)}, расходы {Cr(c.SpentYesterday)}{next}";
         });
         Tab("Нужды", s =>
@@ -561,7 +562,9 @@ public partial class ColonyView : Control
             if (s.Cities.FirstOrDefault(c => c.Id == id) is not { } c) return null;
             return string.Join("\n\n", c.Needs.Select(n =>
                 $"{s.Goods[n.Good].Name}{(n.Basic ? " (базовое)" : "")}: {Math.Min(100, n.SatisfactionPermille / 10)}%\n" +
-                $"  нужно {N(n.RequiredKg)} кг/сут · запас {N(n.StockKg)} кг · {n.PriceMilli} кр/т")) +
+                (s.Goods[n.Good].Kind == GoodKind.Service
+                    ? $"  нужно {N(n.RequiredKg)} ч/сут · оказано {N(n.ConsumedKg)} ч · {Price(s.Goods[n.Good], n.PriceMilli)}"
+                    : $"  нужно {N(n.RequiredKg)} кг/сут · запас {N(n.StockKg)} кг · {n.PriceMilli} кр/т"))) +
                 "\n\nЖители сами покупают товары у предприятий, выбирая самое дешёвое предложение с учётом доставки.";
         });
         var overview = _selectionTabs.GetChild<ScrollContainer>(0).GetChild<VBoxContainer>(0);
@@ -603,6 +606,9 @@ public partial class ColonyView : Control
             string city = s.Cities.FirstOrDefault(c => c.Id == e.CityId)?.Name ?? "—";
             string plot = e.Cell is int cell && s.Plot(cell) is { } p
                 ? $"\nЗапас участка: {N(p.RemainingTonnes)} из {N(p.InitialTonnes)} т" : "";
+            if (e.InCity)
+                return $"Владелец: частный капитал\nСостояние: {StatusText(e.Status)}\nРаботники: {N(e.Workers)}, мест {N(e.RequiredWorkers)} (город «{city}»)\n" +
+                    $"Зарплата: {e.Wage * ColonyWorld.HoursPerDay / 1000.0:0.00} кр в сутки\n\nНанимает столько людей, сколько нужно вчерашним покупателям. Открывает и закрывает её частный капитал.";
             string level = e.MaxLevel > 1 ? $"\nУровень: {e.Level} из {e.MaxLevel}{(e.Upgrading ? " (идёт расширение)" : "")}" : "";
             return $"Владелец: {(e.Owner == SimOwner.State ? "государство" : "частный капитал")}\nСостояние: {StatusText(e.Status)}{level}\n" +
                 $"Рабочие: {N(e.Workers)} из {N(e.RequiredWorkers)} (город «{city}»)\nЗарплата: {e.Wage * ColonyWorld.HoursPerDay / 1000.0:0.00} кр в сутки{plot}\n" +
@@ -636,7 +642,7 @@ public partial class ColonyView : Control
         {
             if (Find(s) is not { } e) return null;
             var type = Config.EnterpriseTypeById(e.Type);
-            long salary = type.Workers*e.Wage*e.Level*24*Config.Fiscal.ReserveDays;
+            long salary = (e.InCity ? e.Workers : type.Workers*e.Level)*e.Wage*24*Config.Fiscal.ReserveDays;
             long net = e.RevenueYesterday-e.CostsYesterday-e.TaxYesterday;
             string payout = e.Owner == SimOwner.State ? "в казну" : "владельцам";
             return $"Касса: {Cr(e.Cash)}\n\nВчера:\n  выручка {Cr(e.RevenueYesterday)}\n  затраты {Cr(e.CostsYesterday)}\n" +
@@ -647,6 +653,9 @@ public partial class ColonyView : Control
         Tab("Товары", s =>
         {
             if (Find(s) is not { } e) return null;
+            if (e.InCity)
+                return string.Join("\n", e.Outputs.Select(g => $"{s.Goods[g].Name}: {Price(s.Goods[g], e.Price[g])}, вчера оказано {N(e.ProducedYesterdayKg)} ч")
+                    .Concat(e.Inputs.Select(g => $"Материалы: {s.Goods[g].Name}, на складе {N(e.StockKg[g])} кг")));
             var lines = e.Outputs.Select(g => $"Выпуск: {s.Goods[g].Name} — цена {e.Price[g]} кр/т, на складе {N(e.StockKg[g])} кг")
                 .Concat(e.Inputs.Select(g => $"Сырьё: {s.Goods[g].Name} — на складе {N(e.StockKg[g])} кг"));
             string batch = e.LastBatch is { } run
@@ -812,7 +821,7 @@ public partial class ColonyView : Control
     private Dir? SnapPoint(ColonySnapshot s, Vector2 point)
     {
         var candidates = s.Cities.Select(c => (c.Position, Radius: CityPick))
-            .Concat(s.Enterprises.Select(e => (e.Position, Radius: ObjectPick)))
+            .Concat(s.Enterprises.Where(e => !e.InCity).Select(e => (e.Position, Radius: ObjectPick)))
             .Concat(s.Roads.SelectMany(r => new[] { (r.A, Radius: ObjectPick), (r.B, Radius: ObjectPick) }));
         Dir? best = null;
         float bestDistance = float.MaxValue;
@@ -950,7 +959,7 @@ public partial class ColonyView : Control
             if (distance <= radius && distance + priority < bestScore) { bestScore = distance + priority; best = (kind, id); }
         }
         foreach (var c in s.Cities) Try(ColonyPick.City, c.Id, c.Position, CityPick, 0);
-        foreach (var e in s.Enterprises) Try(ColonyPick.Enterprise, e.Id, e.Position, ObjectPick, 2);
+        foreach (var e in s.Enterprises) if (!e.InCity) Try(ColonyPick.Enterprise, e.Id, e.Position, ObjectPick, 2);
         foreach (var p in s.Projects) if (p.Kind != ProjectKind.Road) Try(ColonyPick.Project, p.Id, p.Position, ObjectPick, 2);
         if (best.Item1 != ColonyPick.None) return best;
         if (roads)
@@ -1090,7 +1099,7 @@ public partial class ColonyView : Control
         }
         foreach (var e in s.Enterprises)
         {
-            if (layer==2 || _app.Orbit.Height>460 || Point(e.Position) is not Vector2 at) continue;
+            if (e.InCity || layer==2 || _app.Orbit.Height>460 || Point(e.Position) is not Vector2 at) continue;
             var rect = new Rect2(at - new Vector2(8, 8), new Vector2(16, 16));
             if (close) { if (SelectedKind == ColonyPick.Enterprise && SelectedId == e.Id) DrawRect(rect.Grow(4), new Color("ffe09a"), false, 2); continue; }
             DrawRect(rect.Grow(1.5f), outline);
@@ -1157,5 +1166,7 @@ public partial class ColonyView : Control
     // Digit groups and units are joined by no-break spaces, so a wrapped line never splits a number.
     private static string N(long value) => value.ToString("#,0", CultureInfo.InvariantCulture).Replace(',', ' ');
     private static string Cr(long milli) => N(milli / ColonyConfig.MilliPerCredit) + " кр";
+    private static string Price(GoodView good, long price) => good.Kind == GoodKind.Service ? $"{price / 1000.0:0.000} кр/ч" : $"{price} кр/т";
+    private static string Amount(GoodDefinition good, long grams) => good.Kind == GoodKind.Service ? N(grams / 1000) + " ч" : Mass(grams);
     private static string Mass(long grams) => grams >= 1_000_000 ? N(grams / 1_000_000) + " т" : N(grams / 1000) + " кг";
 }

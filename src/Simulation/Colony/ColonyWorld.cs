@@ -169,6 +169,7 @@ public sealed partial class ColonyWorld
             Wage = Config.Market.StartWagePerHour, Stock = Goods(), InTransit = Goods(), Price = Goods(),
             LastInputPrice = State.MarketPrice.ToArray(), Status = EnterpriseStatus.NoWorkers, UnmetToday = Goods(), UnmetYesterday = Goods()
         };
+        if (InCity(e)) e.Wage = CityWage(CityById(cityId)!);
         foreach (var output in type.Outputs) e.Price[Config.GoodIndex(output.Good)] = State.MarketPrice[Config.GoodIndex(output.Good)];
         InitializeRenewable(e, type);
         State.Enterprises.Add(e);
@@ -210,6 +211,7 @@ public sealed partial class ColonyWorld
     {
         if (!types.TryGetValue(typeId, out var type)) return CommandResult.Fail("Неизвестный тип предприятия.");
         if (owner == Owner.Private && !type.PrivateAllowed) return CommandResult.Fail("Частникам это строить нельзя.");
+        if (type.Site == EnterpriseSite.InCity && owner == Owner.State) return CommandResult.Fail("Услуги открывают сами жители и частный капитал.");
         at = at.Normalized();
         int? cell = null;
         if (type.Site == EnterpriseSite.Basin)
@@ -225,7 +227,7 @@ public sealed partial class ColonyWorld
         }
         if (Foreign(at) || Terrain.At(at,State.Environment!).Water || (type.Renewable is not null && !SuitableRenewable(at, type.Renewable)))
             return CommandResult.Fail("На этой территории строить нельзя.");
-        if (SiteTaken(at)) return CommandResult.Fail("Площадка занята. Отступите не менее 4 км от зданий и строек.");
+        if (type.Site != EnterpriseSite.InCity && SiteTaken(at)) return CommandResult.Fail("Площадка занята. Отступите не менее 4 км от зданий и строек.");
         var city = NearestCity(at);
         if (city is null || DistanceKm(city.Position, at) > Config.City.CommuteKm)
             return CommandResult.Fail($"Нужен город не дальше {Config.City.CommuteKm:0} км — иначе неоткуда взять рабочих.");
@@ -234,7 +236,7 @@ public sealed partial class ColonyWorld
         if (result.Ok)
         {
             State.Projects[^1].CityId = city.Id;
-            Log($"{(owner == Owner.State ? "Государство" : "Частный капитал")} начинает стройку: {type.Name} у города «{city.Name}».");
+            if (type.Site != EnterpriseSite.InCity) Log($"{(owner == Owner.State ? "Государство" : "Частный капитал")} начинает стройку: {type.Name} у города «{city.Name}».");
         }
         return result;
     }
@@ -329,6 +331,7 @@ public sealed partial class ColonyWorld
         if (Hour % 6 == 0) AgeInventories();
         Produce();
         TradeHour();
+        SellServices();
         Consume();
         if (State.Hour % HoursPerDay == 0) SettleExports();
         foreach (var road in State.Roads)
@@ -383,7 +386,7 @@ public sealed partial class ColonyWorld
                     e.Level++;
                     if (types[e.Type].Renewable is { } renewable) e.RenewableCapacity = RenewableCapacity(e, renewable);
                     AllocateLabor(CityById(e.CityId)!);
-                    Log($"Расширено: {types[e.Type].Name}, уровень {e.Level}.");
+                    if (!InCity(e)) Log($"Расширено: {types[e.Type].Name}, уровень {e.Level}.");
                     break;
                 }
             }
@@ -478,12 +481,12 @@ public sealed partial class ColonyWorld
             state.JournalToday = state.JournalToday.Select(UpgradeLine).ToList();
             state.Journal = state.Journal.Select(day => day with { Lines = day.Lines.Select(UpgradeLine).ToArray() }).ToList();
         }
-        if (legacyInventory) ExpandGoods(config, state);
         if (state.SchemaVersion < 8 && state.GoodIds is not null)
         {
             state.Shortage = new long[state.GoodIds.Length];
             state.GalacticPressure = new long[state.GoodIds.Length];
         }
+        if (state.SchemaVersion < 9) ExpandGoods(config, state);
         if (state.GoodIds == null || !state.GoodIds.SequenceEqual(config.Goods.Select(g => g.Id)))
             throw new ArgumentException("Состав или порядок товаров изменился. Нужна миграция сохранения.");
         var world = new ColonyWorld(config, state);

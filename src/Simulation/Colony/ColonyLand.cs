@@ -307,11 +307,11 @@ public sealed partial class ColonyWorld
         return (type.Outputs[0].Kg * (price - haul) - type.Workers * CityWage(city)) * HoursPerDay;
     }
 
-    /// <summary>Average wage the city's enterprises pay now; the starting wage where there are none yet.</summary>
+    /// <summary>Average wage the city's production enterprises pay now; the starting wage where there are none yet.</summary>
     private long CityWage(City city)
     {
         long sum = 0, count = 0;
-        foreach (var e in State.Enterprises) if (e.CityId == city.Id && !e.Suspended) { sum += e.Wage; count++; }
+        foreach (var e in State.Enterprises) if (e.CityId == city.Id && !e.Suspended && !InCity(e)) { sum += e.Wage; count++; }
         return count == 0 ? Config.Market.StartWagePerHour : Math.Max(Config.Market.MinWagePerHour, sum / count);
     }
 
@@ -381,7 +381,7 @@ public sealed partial class ColonyWorld
             var project = State.Projects[^1];
             project.EnterpriseId = e.Id;
             project.CityId = e.CityId;
-            Log($"{(e.Owner == Owner.State ? "Государство" : "Частный капитал")} расширяет: {type.Name} до уровня {e.Level + 1}.");
+            if (!InCity(e)) Log($"{(e.Owner == Owner.State ? "Государство" : "Частный капитал")} расширяет: {type.Name} до уровня {e.Level + 1}.");
         }
         return result;
     }
@@ -408,7 +408,7 @@ public sealed partial class ColonyWorld
                 State.Enterprises.Any(e => e.UnmetYesterday[g] > 0 || (!e.Suspended &&
                     types[e.Type].Inputs.Any(i => i.Good == o.Good && e.Stock[g] + e.InTransit[g] < Kg(i.Kg))));
         });
-        foreach (var e in State.Enterprises.Where(e => e.Owner == Owner.Private && e.Suspended))
+        foreach (var e in State.Enterprises.Where(e => e.Owner == Owner.Private && e.Suspended && !InCity(e)))
         {
             var type = types[e.Type];
             var city = CityById(e.CityId)!;
@@ -431,7 +431,7 @@ public sealed partial class ColonyWorld
             if (plot.Owner != Owner.Private || Occupied(plot.Cell) || plot.Basin.RemainingGrams[plot.Index] == 0) continue;
             var type = MineFor(plot.Basin.Good);
             Dir at = Grid.Survey(plot.Cell);
-            if (type is null || CommuteCity(at) is not { } city || Unemployed(city) < type.Workers / 2) continue;
+            if (type is null || CommuteCity(at) is not { } city || Recruitable(city) < type.Workers / 2) continue;
             long cost = MineOutlay(type);
             double profit = LevelProfitPerDay(type, at, city);
             if (profit <= 0 || cost > capital || cost / profit >= bestPayback) continue;
@@ -440,10 +440,10 @@ public sealed partial class ColonyWorld
         }
         foreach (var e in State.Enterprises)
         {
-            if (e.Owner != Owner.Private || e.Status != EnterpriseStatus.Working || e.Workers < Capacity(e)) continue;
+            if (e.Owner != Owner.Private || InCity(e) || e.Status != EnterpriseStatus.Working || e.Workers < Capacity(e)) continue;
             var type = types[e.Type];
             var city = CityById(e.CityId)!;
-            if (e.Level >= type.MaxLevel || Unemployed(city) < type.Workers / 2) continue;
+            if (e.Level >= type.MaxLevel || Recruitable(city) < type.Workers / 2) continue;
             if (State.Projects.Any(p => p.Kind == ProjectKind.Upgrade && p.EnterpriseId == e.Id)) continue;
             long cost = UpgradeOutlay(type);
             double profit = LevelProfitPerDay(type, e.Position, city) * (type.Site == EnterpriseSite.Basin ? 1 : Math.Min(1, UnservedLoad(type)));
@@ -461,7 +461,7 @@ public sealed partial class ColonyWorld
             if (load <= 0) continue;
             foreach (var city in State.Cities)
             {
-                if (Unemployed(city) < type.Workers / 2) continue;
+                if (Recruitable(city) < type.Workers / 2) continue;
                 long cost = MineOutlay(type);
                 double profit = LevelProfitPerDay(type, city.Position, city) * Math.Min(1, load);
                 if (profit <= 0 || cost > capital || cost / profit >= bestPayback) continue;
