@@ -4,6 +4,7 @@ using System.Linq;
 
 namespace Ultfront.Simulation.Colony;
 
+/// <summary>For a service the kg fields count worker-hours, and MarketPrice is milli-credits per hour.</summary>
 public sealed record GoodView(string Id, string Name, GoodKind Kind, long? GalacticPrice, long MarketPrice,
     long TradedYesterdayKg, long ImportedYesterdayKg, ResourceGroup? Group);
 public sealed record NeedView(int Good, bool Basic, long RequiredKg, long ConsumedKg, int SatisfactionPermille, long StockKg, long PriceMilli);
@@ -14,7 +15,7 @@ public sealed record EnterpriseView(long Id, string Type, string Name, Owner Own
     long[] Price, long ProducedYesterdayKg, long RevenueYesterday, long CostsYesterday, long TaxYesterday, long DividendYesterday,
     int ConditionPermille, long RenewableKg, long RenewableCapacityKg, int CycleHours, long ProductionCostYesterday,
     long SoldCostYesterday, long IdleCostYesterday, long MaintenanceYesterday, long WasteYesterdayKg, int[] StockQuality,
-    int LotCount, bool Suspended, long InventoryValue, long SpoilageCostYesterday, ProductionRun? LastBatch);
+    int LotCount, bool Suspended, long InventoryValue, long SpoilageCostYesterday, ProductionRun? LastBatch, bool InCity);
 /// <summary>Static outline and starting reserves of a basin; built once and shared by every snapshot.</summary>
 public sealed record BasinView(long Id, int Good, Dir Center, double SizeKm, int[] Cells, long[] InitialTonnes)
 {
@@ -121,7 +122,7 @@ public sealed partial class ColonyWorld
                 e.TaxYesterday, e.DividendYesterday, e.ConditionPermille, Kg(e.RenewableGrams), Kg(e.RenewableCapacity),
                 t.CycleHours, e.ProductionCostYesterday, e.SoldCostYesterday, e.IdleCostYesterday, e.MaintenanceYesterday,
                 Kg(e.WasteYesterday), Config.Goods.Select(g => LotQuality(e.Lots.Where(l => l.GoodId == g.Id))).ToArray(),
-                e.Lots.Count, e.Suspended, LotCost(e.Lots), e.SpoilageCostYesterday, e.LastBatch);
+                e.Lots.Count, e.Suspended, LotCost(e.Lots), e.SpoilageCostYesterday, e.LastBatch, InCity(e));
         }).ToArray();
         basinViews ??= s.Basins.Select(b => new BasinView(b.Id, b.Good, b.Center, b.SizeKm, b.Cells.ToArray(),
             b.InitialGrams.Select(x => x / 1_000_000).ToArray())).ToArray();

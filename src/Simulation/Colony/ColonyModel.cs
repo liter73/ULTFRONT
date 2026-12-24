@@ -183,6 +183,7 @@ public sealed class Enterprise
     public int Level { get; set; } = 1;
     public long Workers { get; set; }
     public long Wage { get; set; }
+    /// <summary>Unused worker-hours; for a service firm, the service it can still sell this hour.</summary>
     public long WorkCarry { get; set; }
     public EnterpriseStatus Status { get; set; }
     public long[] Stock { get; set; } = [];
@@ -264,7 +265,7 @@ public sealed record ColonyEvent(long Hour, string Text);
 /// <summary>Complete mutable world state; serialized as-is for saves and state hashes.</summary>
 public sealed class ColonyState
 {
-    public const int CurrentSchemaVersion = 8;
+    public const int CurrentSchemaVersion = 9;
     public FluidFrame? Environment { get; set; }
     public bool NaturalLandscape { get; set; }
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;

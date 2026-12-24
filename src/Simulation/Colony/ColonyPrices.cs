@@ -37,7 +37,7 @@ public sealed partial class ColonyWorld
 
     /// <summary>What a newcomer would have to charge today to supply the unmet demand for a good.</summary>
     private long EntryPrice(int good) => Config.Enterprises.Where(t => t.Outputs.Any(o => Config.GoodIndex(o.Good) == good))
-        .Select(t => SupplyPrice(Config, t, State.MarketPrice, LocalWage(), State.Shortage[good])).DefaultIfEmpty(State.MarketPrice[good]).Min();
+        .Select(t => SupplyPrice(Config, t, State.MarketPrice, LocalWage(), IsService(good) ? 0 : State.Shortage[good])).DefaultIfEmpty(State.MarketPrice[good]).Min();
 
     /// <summary>The outside market's price today: large purchases by the colony push it up, and it eases back when they stop.</summary>
     public long? GalacticPrice(int good) => Config.Goods[good].GalacticPrice is long opening

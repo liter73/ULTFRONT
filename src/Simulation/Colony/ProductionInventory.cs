@@ -167,6 +167,8 @@ public sealed partial class ColonyWorld
             return result;
         }
         state.MarketPrice = Expand(state.MarketPrice, true);
+        state.Shortage = Expand(state.Shortage); state.GalacticPressure = Expand(state.GalacticPressure);
+        if (state.SchemaVersion >= 7) state.Spoiled = Expand(state.Spoiled);
         state.TradedToday = Expand(state.TradedToday); state.TradedValueToday = Expand(state.TradedValueToday);
         state.TradedYesterday = Expand(state.TradedYesterday); state.ImportedToday = Expand(state.ImportedToday);
         state.ImportedYesterday = Expand(state.ImportedYesterday);
