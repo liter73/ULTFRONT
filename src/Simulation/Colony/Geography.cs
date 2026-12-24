@@ -75,15 +75,16 @@ public sealed partial class Geography(ulong seed, Dir home, double radius, Plane
     internal TerrainSample Raw(Dir p)
     {
         int h=Elevation(p);
-        int temp = (int)Math.Round(MeanTemperature(p.Y,h));
+        int temp = (int)Math.Round(MeanTemperature(p,h));
         double rainMm = AnnualPrecipitation(p);
         double demand = PotentialEvaporation(temp);
         int rain = (int)Math.Clamp(100*rainMm/(rainMm+demand),0,100);
         Biome zone = h <= 0 ? Biome.Ocean : temp < -10 || h > 3700 ? Biome.Ice :
             h > 2200 ? Biome.Alpine : h < 70 ? Biome.Coast : temp < 0 ? Biome.Tundra :
-            temp < 8 ? Biome.Taiga : rain < 23 && temp > 18 ? Biome.Desert : rain < 40 ? Biome.Steppe :
+            // Rain below a fifth of what the air could evaporate makes a desert, warm or cold; below two thirds a dry grassland (UNEP).
+            rainMm < .2*demand ? Biome.Desert : temp < 8 ? Biome.Taiga : rain < 40 ? Biome.Steppe :
             rain < 58 ? Biome.Meadow : temp >= 18 && rainMm >= 2000 ? Biome.Rainforest : Biome.Forest;
-        return new(zone, h, temp, rain) { AnnualRainMm=rainMm, RunoffMm=rainMm-rainMm*demand/Math.Sqrt(rainMm*rainMm+demand*demand) };
+        return new(zone, h, temp, rain) { AnnualRainMm=rainMm, RunoffMm=LongRunoff(rainMm,demand) };
     }
 
     public static Dir Between(Dir a, Dir b, double t)

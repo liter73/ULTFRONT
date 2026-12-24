@@ -122,10 +122,9 @@ public sealed partial class Globe
             return C(Biome.Ocean).Lerp(new Color("3194a2"),Mathf.Exp(s.Elevation/530f));
         if (s.Zone == Biome.Lake) return C(Biome.Lake);
         float r=s.Moisture, t=s.Celsius, h=s.Elevation;
-        var dry=C(Biome.Steppe).Lerp(C(Biome.Desert),Blend(t,18,3)*(1-Blend(r,23,6)));
         var wet=C(Biome.Forest).Lerp(C(Biome.Rainforest),Blend(t,18,3)*Blend((float)s.AnnualRainMm,2000,300));
-        var color=dry.Lerp(C(Biome.Meadow),Blend(r,40,7)).Lerp(wet,Blend(r,58,8));
-        color=C(Biome.Taiga).Lerp(color,Blend(t,8,3));
+        var color=C(Biome.Steppe).Lerp(C(Biome.Meadow),Blend(r,40,7)).Lerp(wet,Blend(r,58,8));
+        color=C(Biome.Taiga).Lerp(color,Blend(t,8,3)).Lerp(C(Biome.Desert),1-Blend(r,17,4));
         color=C(Biome.Tundra).Lerp(color,Blend(t,0,3));
         color=C(Biome.Coast).Lerp(color,Blend(h,70,65)).Lerp(C(Biome.Alpine),Blend(h,2200,320));
         return color.Lerp(C(Biome.Ice),Math.Max(1-Blend(t,-10,3),Blend(h,3700,320)));
