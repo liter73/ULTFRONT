@@ -124,7 +124,7 @@ public sealed record ColonyConfig(int SchemaVersion, string Units, ulong Seed, d
         Require(PlanetRadiusKm is >= 100 and <= 100_000, "planetRadiusKm must be within 100..100000.");
         Require(Goods is { Length: > 0 } && Goods.Select(g => g.Id).Distinct().Count() == Goods.Length, "goods must be unique.");
         foreach (var g in Goods)
-            Require(!string.IsNullOrWhiteSpace(g.Id) && !string.IsNullOrWhiteSpace(g.Name) && 
+            Require(!string.IsNullOrWhiteSpace(g.Id) && !string.IsNullOrWhiteSpace(g.Name) &&
                 (g.GalacticPrice is null || g.GalacticPrice > 0) && g.ShelfLifeHours >= 0, $"good {g.Id}: invalid price or shelf life.");
         Require(Catalog is not null, "economic catalog is required.");
         Catalog.Validate(Goods);
