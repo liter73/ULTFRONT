@@ -41,14 +41,17 @@ public partial class Bootstrap : Node3D
         AddChild(layer);
         Colony = new ColonyView();
         layer.AddChild(Colony);
-        Colony.Build(this, _colonyHost);
+        var shelf = ColonyView.OpenShelf(_testing);
+        Colony.Build(this, _colonyHost, shelf);
         Hud = new PrototypeHud();
         layer.AddChild(Hud);
         Hud.Build(Controls);
         Hud.Opened += CancelDrag;
         Hud.UpdateInfo(0, Orbit.Camera.Position.Length() - Config.Radius);
         GD.Print($"ULTFRONT_BOOT_OK display={DisplayServer.GetName()} runtime={System.Environment.Version}");
-        if (_testing) CallDeferred(MethodName.StartChecks);
+        if (_testing) { CallDeferred(MethodName.StartChecks); return; }
+        _colonyHost.Autosave(shelf, TimeSpan.FromMinutes(ColonyView.AutosaveMinutes));
+        Colony.OfferSaves();
     }
 
     private Vector2 ViewSize => GetViewport().GetVisibleRect().Size;
