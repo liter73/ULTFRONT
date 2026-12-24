@@ -11,7 +11,10 @@ public enum GoodKind { Resource, Food, Processed }
 public enum EnterpriseSite { Basin, NearCity }
 public enum ResourceGroup { Basic, Moderate, Rare }
 
-public sealed record GoodDefinition(string Id, string Name, GoodKind Kind, long BasePrice, long? GalacticPrice);
+public sealed record GoodDefinition(string Id, string Name, GoodKind Kind, long BasePrice, long? GalacticPrice)
+{
+    public int ShelfLifeHours { get; init; }
+}
 /// <summary>How many basins of a resource a planet has and how rich their plots are (tonnes per plot, edge to centre).
 /// The first GuaranteeCount basins come within GuaranteeMinKm..GuaranteeMaxKm of the first colony (nearest plot);
 /// all others keep their nearest plot at least OthersMinKm away from it.</summary>
@@ -22,8 +25,15 @@ public sealed record BasinSize(string Name, int Weight, double MinKm, double Max
 /// <summary>Land: plot grid step, spacing of basins, how investors value a plot and what a mine expansion costs.</summary>
 public sealed record LandRules(double PlotKm, double MinGapKm, BasinSize[] Sizes, int LandValueDays, int UpgradeCostPermille, int StartMineLevel);
 public sealed record Flow(string Good, long Kg);
+public sealed record RenewableRule(long CapacityKg, long RegrowthKgPerHour, bool Forest);
 public sealed record EnterpriseType(string Id, string Name, EnterpriseSite Site, string? Resource, long Workers,
-    Flow[] Inputs, Flow[] Outputs, long BuildCost, long BuildSteelKg, int BuildHours, long WorkingCapital, bool PrivateAllowed, int MaxLevel);
+    Flow[] Inputs, Flow[] Outputs, long BuildCost, long BuildSteelKg, int BuildHours, long WorkingCapital, bool PrivateAllowed, int MaxLevel)
+{
+    public int CycleHours { get; init; } = 1;
+    public int WearPerCycle { get; init; } = 40; // thousandths of one condition permille
+    public long MaintenanceSteelKg { get; init; } = 5;
+    public RenewableRule? Renewable { get; init; }
+}
 public sealed record NeedDefinition(string Good, bool Basic, long[] GramsPerCapitaDay, int ComfortPermille);
 public sealed record TierDefinition(string Name, long MinPopulation, int MinWellbeingPermille);
 public sealed record CityRules(long FoundCost, long FoundSteelKg, int FoundBuildHours, long Colonists, long ColonistCash,
@@ -115,7 +125,7 @@ public sealed record ColonyConfig(int SchemaVersion, string Units, ulong Seed, d
         Require(Goods is { Length: > 0 } && Goods.Select(g => g.Id).Distinct().Count() == Goods.Length, "goods must be unique.");
         foreach (var g in Goods)
             Require(!string.IsNullOrWhiteSpace(g.Id) && !string.IsNullOrWhiteSpace(g.Name) && g.BasePrice > 0 &&
-                (g.GalacticPrice is null || g.GalacticPrice >= g.BasePrice), $"good {g.Id}: positive base price, galactic price >= base.");
+                (g.GalacticPrice is null || g.GalacticPrice >= g.BasePrice) && g.ShelfLifeHours >= 0, $"good {g.Id}: invalid price or shelf life.");
         Require(Catalog is not null, "economic catalog is required.");
         Catalog.Validate(Goods);
         var goods = Goods.Select(g => g.Id).ToHashSet();
@@ -137,12 +147,19 @@ public sealed record ColonyConfig(int SchemaVersion, string Units, ulong Seed, d
         {
             Require(!string.IsNullOrWhiteSpace(e.Name) && e.Workers > 0 && e.Outputs.Length > 0 && e.BuildCost >= 0 &&
                 e.BuildSteelKg >= 0 && e.BuildHours > 0 && e.WorkingCapital >= 0, $"enterprise {e.Id} needs workers, outputs and costs.");
-            Require(e.Inputs.Concat(e.Outputs).All(f => goods.Contains(f.Good) && f.Kg > 0), $"enterprise {e.Id} uses unknown goods.");
+            Require(e.Inputs.Concat(e.Outputs).All(f => goods.Contains(f.Good) && f.Kg > 0) &&
+                e.Inputs.Select(f => f.Good).Distinct().Count() == e.Inputs.Length &&
+                e.Outputs.Select(f => f.Good).Distinct().Count() == e.Outputs.Length &&
+                e.CycleHours is >= 1 and <= 168 && e.WearPerCycle is >= 0 and <= 1000 && e.MaintenanceSteelKg >= 0,
+                $"enterprise {e.Id} uses invalid flows or production parameters.");
             Require(e.Site == EnterpriseSite.Basin ? e.Resource is not null && Basins.Any(d => d.Good == e.Resource) &&
-                e.Inputs.Length == 0 && e.Outputs.Length == 1 && e.Outputs[0].Good == e.Resource : e.Resource is null && !e.PrivateAllowed,
-                $"enterprise {e.Id}: a basin site mines its resource only; private construction is limited to mining.");
-            Require(e.Site == EnterpriseSite.Basin ? e.MaxLevel is >= 1 and <= 20 && e.MaxLevel >= l.StartMineLevel : e.MaxLevel == 1,
-                $"enterprise {e.Id}: mines have 1..20 levels (at least the start level), other enterprises one.");
+                e.Inputs.Length == 0 && e.Outputs.Length == 1 && e.Outputs[0].Good == e.Resource && e.Renewable is null : e.Resource is null,
+                $"enterprise {e.Id}: invalid natural resource site.");
+            Require(e.MaxLevel is >= 1 and <= 20 && (e.Site != EnterpriseSite.Basin || e.MaxLevel >= l.StartMineLevel),
+                $"enterprise {e.Id}: invalid expansion limit.");
+            Require(e.Renewable is null || (e.Site == EnterpriseSite.NearCity && e.Inputs.Length == 0 &&
+                e.Outputs.Length == 1 && e.Renewable.CapacityKg >= e.Outputs[0].Kg && e.Renewable.RegrowthKgPerHour > 0),
+                $"enterprise {e.Id}: invalid renewable resource.");
         }
         Require(Tiers is { Length: > 0 } && Tiers[0].MinPopulation == 0, "the first tier starts at population 0.");
         for (int i = 1; i < Tiers.Length; i++)

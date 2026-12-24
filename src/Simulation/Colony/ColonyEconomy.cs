@@ -15,10 +15,11 @@ public sealed partial class ColonyWorld
         foreach (var e in State.Enterprises)
         {
             var type = types[e.Type];
+            Regrow(e, type);
+            if (e.Suspended) { e.Status = EnterpriseStatus.Suspended; continue; }
             var city = CityById(e.CityId)!;
             long account = Ledger.EnterpriseAccount(e.Id);
             long bill = checked(e.Workers * e.Wage);
-            // An owner keeps its enterprise solvent: a payroll the till cannot meet is topped up from the owner's funds.
             long shortOfPay = bill - State.Ledger.Balance(account);
             if (shortOfPay > 0)
             {
@@ -35,49 +36,130 @@ public sealed partial class ColonyWorld
             State.StateIncomeToday += tax;
             e.CostsToday += paid;
             long effective = bill == 0 ? 0 : (long)((Int128)e.Workers * paid / bill);
+            if (e.ConditionPermille < 950) effective = effective * e.ConditionPermille / 1000;
             e.WorkCarry = checked(e.WorkCarry + effective);
-            var status = e.Workers == 0 ? (Overstocked(e) ? EnterpriseStatus.Overstocked : EnterpriseStatus.NoWorkers) : paid < bill ? EnterpriseStatus.NoCash : EnterpriseStatus.Working;
-            while (e.WorkCarry >= type.Workers)
+            e.WorkCostCarry = checked(e.WorkCostCarry + paid);
+            var status = e.Workers == 0 ? (Overstocked(e) ? EnterpriseStatus.Overstocked : EnterpriseStatus.NoWorkers) :
+                paid < bill ? EnterpriseStatus.NoCash : EnterpriseStatus.Working;
+            long work = checked(type.Workers * type.CycleHours);
+            if (e.ConditionPermille < 100) status = EnterpriseStatus.Maintenance;
+            else for (int batch = 0; batch < e.Level && e.WorkCarry >= work; batch++)
             {
-                var blocked = TryBatch(e, type);
-                if (blocked is not null) { status = blocked.Value; e.WorkCarry = Math.Min(e.WorkCarry, type.Workers); break; }
-                e.WorkCarry -= type.Workers;
+                long labor = (long)((Int128)e.WorkCostCarry * work / e.WorkCarry);
+                var blocked = TryBatch(e, type, labor);
+                if (blocked is not null) { status = blocked.Value; break; }
+                e.WorkCarry -= work;
+                e.WorkCostCarry -= labor;
             }
+            // Unused hours cannot accumulate into unbounded future capacity.
+            long maxCarry = checked(work * e.Level);
+            if (e.WorkCarry > maxCarry)
+            {
+                long retained = (long)((Int128)e.WorkCostCarry * maxCarry / e.WorkCarry);
+                e.IdleCostToday += e.WorkCostCarry - retained;
+                e.WorkCostCarry = retained; e.WorkCarry = maxCarry;
+            }
+            if (effective == 0 && e.WorkCarry == 0) { e.IdleCostToday += e.WorkCostCarry; e.WorkCostCarry = 0; }
             e.Status = status;
         }
     }
 
-    /// <summary>One full-staff hour of work: inputs in, outputs out. Returns why it could not run, or null.</summary>
-    private EnterpriseStatus? TryBatch(Enterprise e, EnterpriseType type)
+    private EnterpriseStatus? TryBatch(Enterprise e, EnterpriseType type, long laborCost)
     {
-        int maxHours = Config.Market.MaxStockHours;
-        foreach (var output in type.Outputs)
-            if (e.Stock[Config.GoodIndex(output.Good)] + Kg(output.Kg) > Kg(output.Kg) * e.Level * maxHours) return EnterpriseStatus.StorageFull;
-        foreach (var input in type.Inputs)
-            if (e.Stock[Config.GoodIndex(input.Good)] < Kg(input.Kg)) return EnterpriseStatus.NoInputs;
         PlotRef? plot = e.Cell is int cell ? plots[cell] : null;
         if (plot is { } p0 && p0.Basin.RemainingGrams[p0.Index] == 0) return EnterpriseStatus.Depleted;
+        long[] outputMass = type.Outputs.Select(o => Kg(o.Kg)).ToArray();
+        if (plot is { } p) outputMass[0] = Math.Min(outputMass[0], p.Basin.RemainingGrams[p.Index]);
+        if (type.Renewable is not null && e.RenewableGrams < outputMass[0]) return EnterpriseStatus.ResourceRecovering;
+        for (int i = 0; i < type.Outputs.Length; i++)
+        {
+            int g = Config.GoodIndex(type.Outputs[i].Good);
+            long cap = Math.Max(outputMass[i], Kg(type.Outputs[i].Kg) * e.Level * Config.Market.MaxStockHours / type.CycleHours);
+            if (e.Stock[g] + outputMass[i] > cap) return EnterpriseStatus.StorageFull;
+        }
+        foreach (var input in type.Inputs)
+            if (e.Stock[Config.GoodIndex(input.Good)] < Kg(input.Kg)) return EnterpriseStatus.NoInputs;
+        var used = new List<StockLot>();
         foreach (var input in type.Inputs)
         {
             int g = Config.GoodIndex(input.Good);
-            e.Stock[g] -= Kg(input.Kg);
+            used.AddRange(TakeStock(e.Stock, e.Lots, g, Kg(input.Kg)));
             State.Consumed[g] = checked(State.Consumed[g] + Kg(input.Kg));
         }
-        foreach (var output in type.Outputs)
+        int quality = Math.Min(e.ConditionPermille, LotQuality(used));
+        if (plot is { } deposit)
         {
-            int g = Config.GoodIndex(output.Good);
-            long grams = Kg(output.Kg);
-            if (plot is { } p)
-            {
-                grams = Math.Min(grams, p.Basin.RemainingGrams[p.Index]);
-                p.Basin.RemainingGrams[p.Index] -= grams;
-                if (p.Basin.RemainingGrams[p.Index] == 0) Log($"Участок исчерпан: {types[e.Type].Name} встаёт ({Config.Goods[p.Basin.Good].Name}).");
-            }
-            e.Stock[g] = checked(e.Stock[g] + grams);
+            long remaining = deposit.Basin.RemainingGrams[deposit.Index];
+            long initial = deposit.Basin.InitialGrams[deposit.Index];
+            quality = Math.Min(quality, 650 + (int)((Int128)350 * remaining / initial));
+            deposit.Basin.RemainingGrams[deposit.Index] -= outputMass[0];
+            if (deposit.Basin.RemainingGrams[deposit.Index] == 0) Log($"Участок исчерпан: {type.Name}.");
+        }
+        if (type.Renewable is not null) e.RenewableGrams -= outputMass[0];
+        long output = outputMass.Sum();
+        long materials = LotCost(used);
+        long depreciation = (long)((Int128)Credits(type.BuildCost) * type.WearPerCycle / 1_000_000);
+        long cost = checked(materials + laborCost + depreciation);
+        e.ProductionCostToday = checked(e.ProductionCostToday + cost);
+        long waste = Math.Max(0, used.Sum(l => l.Grams) - output);
+        e.WasteToday = checked(e.WasteToday + waste);
+        long remainingOutput = output, remainingCost = cost;
+        var produced = new List<StockLot>(type.Outputs.Length);
+        for (int i = 0; i < type.Outputs.Length; i++)
+        {
+            int g = Config.GoodIndex(type.Outputs[i].Good);
+            long grams = outputMass[i];
+            long share = (long)((Int128)remainingCost * grams / remainingOutput);
+            var lot = NewLot(g, grams, e.Id, quality, share);
+            AddStock(e.Stock, e.Lots, g, lot);
+            produced.Add(lot);
+            remainingCost -= share; remainingOutput -= grams;
             e.ProducedToday = checked(e.ProducedToday + grams);
             State.Produced[g] = checked(State.Produced[g] + grams);
         }
+        e.WearCarry += type.WearPerCycle;
+        e.ConditionPermille = Math.Max(0, e.ConditionPermille - (int)(e.WearCarry / 1000));
+        e.WearCarry %= 1000;
+        e.LastBatch = new ProductionRun(Hour, used.ToArray(), produced.ToArray(), laborCost, materials, depreciation, waste);
         return null;
+    }
+
+    private bool SuitableRenewable(Dir at, RenewableRule rule)
+    {
+        var terrain = Terrain.At(at);
+        return terrain.Arable && (!rule.Forest || terrain.Zone is Biome.Forest or Biome.Taiga or Biome.Rainforest || terrain.Moisture >= 45);
+    }
+    private long RenewableCapacity(Enterprise e, RenewableRule rule) => checked(Kg(rule.CapacityKg) * e.Level);
+    private void InitializeRenewable(Enterprise e, EnterpriseType type)
+    {
+        if (type.Renewable is not { } rule) return;
+        e.RenewableCapacity = RenewableCapacity(e, rule);
+        e.RenewableGrams = e.RenewableCapacity;
+    }
+    private void Regrow(Enterprise e, EnterpriseType type)
+    {
+        if (type.Renewable is not { } rule) return;
+        var terrain = Config.NaturalLandscape ? Terrain.At(e.Position, State.Environment!) : Terrain.At(e.Position);
+        int climate = Math.Clamp(750 + terrain.Moisture * 5, 750, 1250);
+        if (terrain.Celsius < 0 && Config.NaturalLandscape) climate /= 2;
+        long growth = Kg(rule.RegrowthKgPerHour) * e.Level * climate / 1000;
+        e.RenewableGrams = Math.Min(e.RenewableCapacity, checked(e.RenewableGrams + growth));
+    }
+    private long MaintenanceNeed(Enterprise e)
+    {
+        var type = types[e.Type];
+        return e.ConditionPermille < 950 ? checked(Kg(type.MaintenanceSteelKg) * e.Level) : 0;
+    }
+    private void Maintain()
+    {
+        foreach (var e in State.Enterprises)
+        {
+            long need = MaintenanceNeed(e);
+            if (need == 0 || e.Stock[steel] < need) continue;
+            e.MaintenanceToday += LotCost(TakeStock(e.Stock, e.Lots, steel, need));
+            State.Consumed[steel] += need;
+            e.ConditionPermille = Math.Min(1000, e.ConditionPermille + 200);
+        }
     }
 
     // ---------- Hourly household consumption ----------
@@ -103,7 +185,7 @@ public sealed partial class ColonyWorld
                     want += Math.Max(0, city.Stock[g] - buffer) / HoursPerDay;
                 }
                 long eaten = Math.Min(want, city.Stock[g]);
-                city.Stock[g] -= eaten;
+                TakeStock(city.Stock, city.Lots, g, eaten);
                 State.Consumed[g] = checked(State.Consumed[g] + eaten);
                 city.RequiredToday[g] += required;
                 city.ConsumedToday[g] += eaten;
@@ -115,6 +197,7 @@ public sealed partial class ColonyWorld
 
     private void RunDaily()
     {
+        Maintain();
         SettleFiscalDay();
         CloseRegions();
         AdjustPrices();
@@ -149,7 +232,7 @@ public sealed partial class ColonyWorld
                 State.StateIncomeToday += tax;
             }
             long dailyCost = checked((type.Workers * e.Wage * HoursPerDay +
-                type.Inputs.Sum(i => Value(Kg(i.Kg), e.LastInputPrice[Config.GoodIndex(i.Good)])) * HoursPerDay) * e.Level);
+                type.Inputs.Sum(i => Value(Kg(i.Kg), e.LastInputPrice[Config.GoodIndex(i.Good)])) * HoursPerDay / type.CycleHours) * e.Level);
             long reserve = checked(dailyCost * f.ReserveDays);
             long surplus = State.Ledger.Balance(account) - reserve;
             if (surplus > 0)
@@ -172,6 +255,25 @@ public sealed partial class ColonyWorld
             }
             e.TaxYesterday = tax; e.DividendYesterday = dividend;
             e.RevenueYesterday = e.RevenueToday; e.CostsYesterday = e.CostsToday; e.ProducedYesterday = e.ProducedToday;
+            e.ProductionCostYesterday = e.ProductionCostToday; e.ProductionCostToday = 0;
+            e.SoldCostYesterday = e.SoldCostToday; e.SoldCostToday = 0;
+            e.IdleCostYesterday = e.IdleCostToday; e.IdleCostToday = 0;
+            e.MaintenanceYesterday = e.MaintenanceToday; e.MaintenanceToday = 0;
+            e.WasteYesterday = e.WasteToday; e.WasteToday = 0;
+            e.SpoilageCostYesterday = e.SpoilageCostToday; e.SpoilageCostToday = 0;
+            if (e.Owner == Owner.Private && !e.Suspended)
+            {
+                e.UnfundedDays = State.Ledger.Balance(account) == 0 && e.RevenueToday == 0 && e.Workers > 0
+                    ? e.UnfundedDays + 1 : 0;
+                if (e.UnfundedDays >= 7)
+                {
+                    e.Suspended = true;
+                    e.IdleCostToday += e.WorkCostCarry;
+                    e.WorkCarry = 0; e.WorkCostCarry = 0;
+                    e.Status = EnterpriseStatus.Suspended;
+                    Log($"Частное предприятие «{type.Name}» приостановлено из-за нехватки денег.");
+                }
+            }
             e.RevenueToday = 0; e.CostsToday = 0; e.ProducedToday = 0;
         }
         // Public sector: teachers, clinics, administration are paid out of state income, by population.
@@ -206,11 +308,11 @@ public sealed partial class ColonyWorld
         foreach (var e in State.Enterprises)
         {
             var type = types[e.Type];
-            long batchCost = checked(type.Workers * e.Wage + type.Inputs.Sum(i => Value(Kg(i.Kg), e.LastInputPrice[Config.GoodIndex(i.Good)])));
+            long batchCost = checked(type.Workers * e.Wage * type.CycleHours + type.Inputs.Sum(i => Value(Kg(i.Kg), e.LastInputPrice[Config.GoodIndex(i.Good)])));
             foreach (var output in type.Outputs)
             {
                 int g = Config.GoodIndex(output.Good);
-                long target = Kg(output.Kg) * e.Level * m.TargetStockHours;
+                long target = Math.Max(1, Kg(output.Kg) * e.Level * m.TargetStockHours / type.CycleHours);
                 long gap = e.Stock[g] > target ? Math.Max(-target, target - e.Stock[g]) : Math.Min(target, e.UnmetToday[g]);
                 long price = e.Price[g];
                 long step = (long)((Int128)price * m.PriceStepPermille * gap / ((Int128)1000 * target));
@@ -233,7 +335,7 @@ public sealed partial class ColonyWorld
         bool slack = available > 0 && unemployed * 1000 > available * 100;
         foreach (var e in State.Enterprises.Where(x => x.CityId == city.Id))
         {
-            if (e.Status is EnterpriseStatus.Overstocked or EnterpriseStatus.Depleted) continue; // Idle by choice, not short of hands.
+            if (e.Suspended || e.Status is EnterpriseStatus.Overstocked or EnterpriseStatus.Depleted) continue;
             long required = Capacity(e);
             if (e.Workers < required && unemployed == 0) e.Wage += Math.Max(1, e.Wage * m.WageStepPermille / 1000);
             else if (slack && e.Workers == required) e.Wage = Math.Max(m.MinWagePerHour, e.Wage - Math.Max(1, e.Wage * m.WageStepPermille / 2000));
@@ -246,7 +348,7 @@ public sealed partial class ColonyWorld
     {
         long hours = e.Status == EnterpriseStatus.Overstocked ? Config.Market.IdleStockHours / 2 : Config.Market.IdleStockHours;
         foreach (var output in types[e.Type].Outputs)
-            if (e.Stock[Config.GoodIndex(output.Good)] >= Kg(output.Kg) * e.Level * hours) return true;
+            if (e.Stock[Config.GoodIndex(output.Good)] >= Math.Max(1, Kg(output.Kg) * e.Level * hours / types[e.Type].CycleHours)) return true;
         return false;
     }
 
@@ -264,7 +366,7 @@ public sealed partial class ColonyWorld
         foreach (var e in State.Enterprises.Where(x => x.CityId == city.Id).OrderByDescending(x => Favored(x,priority)).ThenByDescending(x => x.Wage).ThenBy(x => x.Id))
         {
             bool depleted = e.Cell is int cell && Reserve(cell) == 0, overstocked = !depleted && Overstocked(e);
-            e.Workers = depleted || overstocked ? 0 : Math.Min(Capacity(e), left);
+            e.Workers = depleted || overstocked || e.Suspended ? 0 : Math.Min(Capacity(e), left);
             // Marked at once, so the next checks wait for stock to fall to half the idle level instead of rehiring the next day.
             if (overstocked) e.Status = EnterpriseStatus.Overstocked;
             left -= e.Workers;

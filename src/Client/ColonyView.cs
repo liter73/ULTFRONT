@@ -603,9 +603,19 @@ public partial class ColonyView : Control
                 ? $"\nЗапас участка: {N(p.RemainingTonnes)} из {N(p.InitialTonnes)} т" : "";
             string level = e.MaxLevel > 1 ? $"\nУровень: {e.Level} из {e.MaxLevel}{(e.Upgrading ? " (идёт расширение)" : "")}" : "";
             return $"Владелец: {(e.Owner == SimOwner.State ? "государство" : "частный капитал")}\nСостояние: {StatusText(e.Status)}{level}\n" +
-                $"Рабочие: {N(e.Workers)} из {N(e.RequiredWorkers)} (город «{city}»)\nЗарплата: {e.Wage * ColonyWorld.HoursPerDay / 1000.0:0.00} кр в сутки{plot}";
+                $"Рабочие: {N(e.Workers)} из {N(e.RequiredWorkers)} (город «{city}»)\nЗарплата: {e.Wage * ColonyWorld.HoursPerDay / 1000.0:0.00} кр в сутки{plot}\n" +
+                $"Оборудование: {e.ConditionPermille / 10.0:0.0}% · цикл {e.CycleHours} ч" +
+                (e.RenewableCapacityKg > 0 ? $"\nВозобновляемый запас: {N(e.RenewableKg)} / {N(e.RenewableCapacityKg)} кг" : "");
         });
         var type = Config.Enterprises.First(t => t.Id == Find(Latest.World)!.Type);
+        var activity = MakeButton("", () => Run(w => w.SetEnterpriseActive(id, Find(Latest.World)!.Suspended)));
+        overview.AddChild(activity);
+        _liveActions.Add(s =>
+        {
+            if (Find(s) is not { } e) return;
+            activity.Visible = e.Owner == SimOwner.State;
+            activity.Text = e.Suspended ? "Возобновить производство" : "Приостановить производство";
+        });
         if (type.MaxLevel > 1)
         {
             long cost = type.BuildCost * Config.Land.UpgradeCostPermille / 1000, steelKg = type.BuildSteelKg * Config.Land.UpgradeCostPermille / 1000;
@@ -628,14 +638,24 @@ public partial class ColonyView : Control
             long net = e.RevenueYesterday-e.CostsYesterday-e.TaxYesterday;
             string payout = e.Owner == SimOwner.State ? "в казну" : "владельцам";
             return $"Касса: {Cr(e.Cash)}\n\nВчера:\n  выручка {Cr(e.RevenueYesterday)}\n  затраты {Cr(e.CostsYesterday)}\n" +
-                $"  налог на прибыль {Cr(e.TaxYesterday)}\n  поток после налога {Cr(net)}\n  перечислено {payout} {Cr(e.DividendYesterday)}\n\nЦель резерва зарплат {Cr(salary)}. Для заводов дополнительно резервируются деньги на сырьё. Перечисление может включать стартовый капитал.";
+                $"  себестоимость выпуска {Cr(e.ProductionCostYesterday)}\n  себестоимость продаж {Cr(e.SoldCostYesterday)}\n  простой {Cr(e.IdleCostYesterday)} · обслуживание {Cr(e.MaintenanceYesterday)}\n" +
+                $"  порча запасов {Cr(e.SpoilageCostYesterday)}\n  операционный результат {Cr(e.RevenueYesterday - e.SoldCostYesterday - e.IdleCostYesterday - e.MaintenanceYesterday - e.SpoilageCostYesterday)}\n" +
+                $"  налог на прибыль {Cr(e.TaxYesterday)}\n  поток после налога {Cr(net)}\n  перечислено {payout} {Cr(e.DividendYesterday)}\n\nЦель резерва зарплат {Cr(salary)}.";
         });
         Tab("Товары", s =>
         {
             if (Find(s) is not { } e) return null;
             var lines = e.Outputs.Select(g => $"Выпуск: {s.Goods[g].Name} — цена {e.Price[g]} кр/т, на складе {N(e.StockKg[g])} кг")
                 .Concat(e.Inputs.Select(g => $"Сырьё: {s.Goods[g].Name} — на складе {N(e.StockKg[g])} кг"));
-            return string.Join("\n", lines) + $"\n\nВчера произведено: {N(e.ProducedYesterdayKg)} кг";
+            string batch = e.LastBatch is { } run
+                ? $"\n\nПоследний цикл (час {run.Hour})\n" + string.Join("\n", run.Outputs.Select(l =>
+                    $"#{l.Id} · {Config.Goods.First(g => g.Id == l.GoodId).Name} · {Mass(l.Grams)}")) +
+                  $"\nМатериалы {Cr(run.Materials)} · труд {Cr(run.Labor)} · износ {Cr(run.Depreciation)}"
+                : "";
+            return string.Join("\n", lines) + $"\n\nПартии на складе: {N(e.LotCount)} · {Cr(e.InventoryValue)}\n" +
+                string.Join("\n", e.Inputs.Concat(e.Outputs).Distinct().Where(g => e.StockKg[g] > 0).Select(g =>
+                    $"{s.Goods[g].Name}: качество {e.StockQuality[g] / 10.0:0.0}%")) +
+                $"\nВчера произведено: {N(e.ProducedYesterdayKg)} кг · отходы {N(e.WasteYesterdayKg)} кг{batch}";
         });
     }
 
@@ -736,6 +756,9 @@ public partial class ColonyView : Control
         EnterpriseStatus.StorageFull => "склад полон",
         EnterpriseStatus.Depleted => "запас участка исчерпан",
         EnterpriseStatus.Overstocked => "простой: продукция не продаётся",
+        EnterpriseStatus.Maintenance => "требуется ремонт",
+        EnterpriseStatus.ResourceRecovering => "восстановление природного запаса",
+        EnterpriseStatus.Suspended => "приостановлено владельцем",
         _ => status.ToString()
     };
 
