@@ -19,17 +19,22 @@ public sealed class SocietyTests
     }
 
     /// <summary>
-    /// A colony whose population neither grows nor shrinks and whose enterprises do not idle on their own (the idle stock level
-    /// is far away), so the only job changes are the ones a test causes.
+    /// A colony whose population neither grows nor shrinks and whose enterprises never revise their staff on their own (they count
+    /// on twice the sales they can serve and hardly look at their stock), so the only job changes are the ones a test causes.
     /// </summary>
-    private static ColonyWorld Still() => With(o =>
+    private static ColonyWorld Still()
     {
-        o["city"]!["maxGrowthBpPerDay"] = 0; o["city"]!["maxDeclineBpPerDay"] = 0;
-        o["population"]!["lifePacePermille"] = 0; o["population"]!["situations"]!["quietDays"] = 10_000;
-        o["market"]!["idleStockHours"] = 20_000; o["market"]!["maxStockHours"] = 20_000;
-        // No service firms, which would take on everyone the plants lay off.
-        foreach (var type in o["enterprises"]!.AsArray()) if ((string?)type!["site"] == "inCity") type["privateAllowed"] = false;
-    });
+        var world = With(o =>
+        {
+            o["city"]!["maxGrowthBpPerDay"] = 0; o["city"]!["maxDeclineBpPerDay"] = 0;
+            o["population"]!["lifePacePermille"] = 0; o["population"]!["situations"]!["quietDays"] = 10_000;
+            o["market"]!["stockCorrectionDays"] = 100_000; o["market"]!["salesMemoryDays"] = 100_000; o["market"]!["maxStockHours"] = 20_000;
+            // No service firms, which would take on everyone the plants lay off.
+            foreach (var type in o["enterprises"]!.AsArray()) if ((string?)type!["site"] == "inCity") type["privateAllowed"] = false;
+        });
+        foreach (var e in world.State.Enterprises) for (int g = 0; g < e.UsualSales.Length; g++) e.UsualSales[g] *= 2;
+        return world;
+    }
 
     private static void RunDays(ColonyWorld world, int days) => ColonyWorlds.Run(world, days * 24 - (int)(world.Hour % 24));
 
@@ -66,7 +71,8 @@ public sealed class SocietyTests
     public void InfluenceFollowsTheMeasuredChannelsNotFixedShares()
     {
         var world = ColonyWorlds.New();
-        RunDays(world, 3);
+        // Before the first private firm opens, all property belongs to the state.
+        RunDays(world, 2);
         var m = world.MeasureSociety();
         Assert.Equal(1000, m.InfluencePermille.Sum());
         // Administration and state property are held by the leadership; wage earners have only their own income.
@@ -147,7 +153,7 @@ public sealed class SocietyTests
         var start = world.MeasureSociety();
         // Unsold coal piles up: the mine lays its staff off at the next daily review.
         var coalMine = world.Config.Enterprises.Single(t => t.Id == "coal-mine");
-        long extra = coalMine.Outputs.Single().Kg * ColonyConfig.GramsPerKg * mine.Level * world.Config.Market.IdleStockHours * 2;
+        long extra = coalMine.Outputs.Single().Kg * ColonyConfig.GramsPerKg * mine.Level * 24 * world.Config.Market.StockCorrectionDays * 4;
         world.Inflow(mine.Stock, mine.Lots, coal, extra);
         RunDays(world, 1);
         var laidOff = world.MeasureSociety();
@@ -181,27 +187,25 @@ public sealed class SocietyTests
     }
 
     [Fact]
-    public void AnOverstockedEnterpriseWaitsForItsStockToHalveBeforeRehiring()
+    public void StaffFollowsSalesAndTheStockOnHand()
     {
         var world = ColonyWorlds.New();
         int coal = ColonyWorlds.Good(world, "coal");
         var mine = world.State.Enterprises.Single(e => e.Type == "coal-mine");
-        long idleLevel = world.Config.Enterprises.Single(t => t.Id == "coal-mine").Outputs.Single().Kg * ColonyConfig.GramsPerKg *
-            mine.Level * world.Config.Market.IdleStockHours;
+        var type = world.Config.Enterprises.Single(t => t.Id == "coal-mine");
+        long places = type.Workers * mine.Level, perDay = type.Outputs.Single().Kg * ColonyConfig.GramsPerKg * mine.Level * 24;
         RunDays(world, 1);
-        long add = idleLevel * 6 / 5 - mine.Stock[coal];
-        world.Inflow(mine.Stock, mine.Lots, coal, add);
+        // A warehouse full of coal: nobody digs more until it is nearly sold.
+        world.Inflow(mine.Stock, mine.Lots, coal, perDay * 12);
         RunDays(world, 1);
-        Assert.Equal(0, mine.Workers);
-        // Sales take the stock under the idle level, but while it stays above half of it the mine stays idle.
-        for (int day = 0; day < 120 && mine.Stock[coal] >= idleLevel; day++) RunDays(world, 1);
-        Assert.InRange(mine.Stock[coal], idleLevel / 2 + 1, idleLevel - 1);
         Assert.Equal(0, mine.Workers);
         Assert.Equal(EnterpriseStatus.Overstocked, mine.Status);
-        // It hires again only once the stock has fallen to half the idle level.
-        for (int day = 0; day < 240 && mine.Workers == 0; day++) RunDays(world, 1);
-        Assert.True(mine.Workers > 0);
-        Assert.True(mine.Stock[coal] < idleLevel / 2);
+        for (int day = 0; day < 60 && mine.Workers == 0; day++) RunDays(world, 1);
+        Assert.InRange(mine.Workers, 1, places);
+        // Once the stock has settled the mine keeps the people its usual sales need, within the drift of a few days.
+        RunDays(world, 60);
+        double needed = (double)places * mine.UsualSales[coal] / perDay;
+        Assert.InRange(mine.Workers, needed * 0.6, needed * 1.4 + 1);
     }
 
     [Fact]

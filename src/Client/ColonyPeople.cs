@@ -59,8 +59,9 @@ public partial class ColonyView
         PolicyKind.WorkDay => ("Рабочий день", "Длинный день даёт больше продукции, но портит здоровье и настроение."),
         PolicyKind.Migration => ("Приезжие", "Сколько людей могут приехать извне. За набор переселенцев платит казна."),
         PolicyKind.Education => ("Школы", "Учителей на 1000 жителей. Знания растут годами и повышают выработку."),
-        PolicyKind.Health => ("Больницы", "Врачей на 1000 жителей. Здоровые живут дольше и реже болеют."),
-        _ => ("Полиция", "Полицейских на 1000 жителей. С 3 на тысячу можно подавлять забастовки и беспорядки.")
+        PolicyKind.Health => ("Больницы", "Врачей и медсестёр на 1000 жителей. Здоровые живут дольше и реже болеют."),
+        PolicyKind.Order => ("Полиция", "Полицейских на 1000 жителей. С 3 на тысячу можно подавлять забастовки и беспорядки."),
+        _ => ("Рост госпредприятий", "Могут ли директора расширять завод на его прибыль, если продукции не хватает и вложения окупятся за год. Пока копят, казна эту прибыль не получает.")
     };
 
     private static string LevelText(PolicyKind kind, int level, int value) => kind switch
@@ -69,6 +70,7 @@ public partial class ColonyView
         PolicyKind.WorkDay => new[] { "Короткий", "Обычный", "Длинный" }[Math.Min(level, 2)],
         PolicyKind.Migration => new[] { "Закрыто", "Отбор", "Открыто", "Набор" }[Math.Min(level, 3)],
         PolicyKind.Education or PolicyKind.Health or PolicyKind.Order => value.ToString(),
+        PolicyKind.StateInvestment => value == 0 ? "По приказу" : "Сами",
         _ => Percent(value)
     };
 
@@ -161,7 +163,7 @@ public partial class ColonyView
             (population > homes ? $". Без своего жилья {N(population - homes)}" : $". Свободно {N(homes - population)}") +
             $"\nАренда: {c.RentPerDay / 1000.0:0.000} кр в сутки с человека\n" +
             $"Знания {Percent(c.SkillPermille)} · здоровье {Percent(c.HealthPermille)} · порядок {Percent(c.OrderPermille)}\n" +
-            $"Учителей {N(c.Teachers)}, врачей {N(c.Medics)}, полицейских {N(c.Police)}\n" +
+            $"Учителей {N(c.Teachers)}, врачей и медсестёр {N(c.Medics)}, полицейских {N(c.Police)}\n" +
             $"Выработка: {Percent((int)c.ProductivityPermille)} от обычной" + (c.CostOfLivingPermille > 1300 ? $"\nНеобходимое подорожало в {c.CostOfLivingPermille / 1000.0:0.0} раза" : "") +
             (c.Epidemic ? "\nВ городе эпидемия" : "") + "\n";
         foreach (var f in c.Families)
@@ -185,6 +187,9 @@ public partial class ColonyView
         column.AddChild(build);
         BuildHomes = build;
         _liveActions.Add(s => build.Text = $"Построить жилой квартал: {h.Places} мест, около {Cr(s.People.QuarterCost)}, {h.BuildHours / 24} сут");
+        // Quarters are built inside the city, so their sites have no icon of their own: the newest one is given up first.
+        column.AddChild(CancelButton("стройку квартала", s => s.Cities.FirstOrDefault(c => c.Id == id) is { } city
+            ? s.Projects.LastOrDefault(p => p.Kind == ProjectKind.Housing && p.Position == city.Position && CanGiveUp(p)) : null));
     }
 
     // ---------- The card of an open situation ----------

@@ -324,6 +324,24 @@ public partial class PrototypeChecks : Node
         long mineId = view.Latest.World.Enterprises.First(e => e.Cell is not null).Id;
         var upgrade = await view.Host.Send(w => w.UpgradeEnterprise(mineId));
         Check(upgrade.Ok && view.Latest.World.Enterprises.Single(e => e.Id == mineId).Upgrading, "Mine expansion command reaches the colony worker: " + upgrade.Message);
+        long planId = view.Latest.World.Projects.Single(p => p.Kind == ProjectKind.Upgrade).Id;
+        view.Select(ColonyPick.Project, planId);
+        await Frames(2);
+        view.GiveUpButton!.EmitSignal(BaseButton.SignalName.Pressed);
+        await Frames(10);
+        Check(!view.Latest.World.Projects.Single(p => p.Id == planId).Cancelled, "Cancelling a site asks first");
+        await Screenshot("colony-cancel");
+        view.GiveUpButton.EmitSignal(BaseButton.SignalName.Pressed);
+        await Until(() => view.Latest.World.Projects.All(p => p.Id != planId || p.Cancelled));
+        Check(!view.Latest.World.Enterprises.Single(e => e.Id == mineId).Upgrading, "Confirmed cancelling stops the expansion: " + view.Feedback);
+        view.Select(ColonyPick.Enterprise, mineId);
+        await Frames(2);
+        view.GiveUpButton.EmitSignal(BaseButton.SignalName.Pressed);
+        view.GiveUpButton.EmitSignal(BaseButton.SignalName.Pressed);
+        await Until(() => view.Latest.World.Enterprises.Single(e => e.Id == mineId).Closing);
+        Check(view.Latest.World.Projects.Any(p => p.Kind == ProjectKind.Demolition), "Pulling an enterprise down starts from its panel: " + view.Feedback);
+        await Frames(20);
+        await Screenshot("colony-demolition");
         view.ClearSelection();
         await Frames(3);
 

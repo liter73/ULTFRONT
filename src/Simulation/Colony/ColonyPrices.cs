@@ -78,7 +78,7 @@ public sealed partial class ColonyWorld
     /// <summary>Unmet demand backed by the buyers' own budgets, in grams per day, smoothed so one late delivery is not a market.</summary>
     private void RecordShortage(int good, long gramsPerDay)
     {
-        bool coming = State.Projects.Any(p => p.Kind == ProjectKind.Enterprise &&
+        bool coming = State.Projects.Any(p => p.Kind == ProjectKind.Enterprise && !p.Cancelled &&
             types[p.Type].Outputs.Any(o => Config.GoodIndex(o.Good) == good));
         State.Shortage[good] = coming ? 0 : (State.Shortage[good] * 29 + gramsPerDay) / 30;
     }

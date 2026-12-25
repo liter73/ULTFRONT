@@ -43,6 +43,7 @@
       {"name": "очень большой", "weight": 5, "minKm": 250, "maxKm": 400}
     ]
   },
+  "demolition": {"steelRecoveryPermille": 850, "costPermille": 50, "hoursPermille": 200, "saleDays": 30},
   "enterprises": [
     {"id":"farm","name":"Ферма","site":"nearCity","resource":null,"workers":400,"inputs":[],"outputs":[{"good":"food","kg":200}],"buildCost":3000,"buildSteelKg":3000,"buildHours":48,"workingCapital":2000,"privateAllowed":true,"maxLevel":3,"renewable":{"capacityKg":96000,"regrowthKgPerHour":250,"forest":false}},
     {"id":"coal-mine","name":"Угольная шахта","site":"basin","resource":"coal","workers":200,"inputs":[],"outputs":[{"good":"coal","kg":200}],"buildCost":4000,"buildSteelKg":4000,"buildHours":72,"workingCapital":2000,"privateAllowed":true,"maxLevel":5},
@@ -95,7 +96,7 @@
     "snapKm": 5, "maxRoadKm": 2000
   },
   "market": {
-    "priceStepPermille": 100, "targetStockHours": 24, "idleStockHours": 96, "maxStockHours": 168, "galacticUrgencyHours": 12, "floorPermilleOfCost": 1000,
+    "priceStepPermille": 100, "targetStockHours": 24, "stockCorrectionDays": 7, "salesMemoryDays": 7, "maxStockHours": 168, "galacticUrgencyHours": 12, "floorPermilleOfCost": 1000,
     "inputStockHours": 48, "householdBufferHours": 48,
     "wageStepPermille": 30, "minWagePerHour": 8, "startWagePerHour": 15
   },
@@ -120,9 +121,10 @@
       {"kind": "minimumWage", "default": 0, "values": [0, 1000, 1500], "mood": [[0,0,0,0,0,0,0,0], [0,-30,0,40,20,0,0,0], [0,-100,0,90,30,0,0,0]]},
       {"kind": "workDay", "default": 1, "values": [870, 1000, 1120], "mood": [[0,-80,40,90,20,30,20,0], [0,0,0,0,0,0,0,0], [0,70,-60,-130,-30,-50,-20,0]]},
       {"kind": "migration", "default": 2, "values": [0, 400, 1000, 1600], "mood": [[-10,-50,-40,30,30,0,20,0], [0,-15,-10,15,15,0,10,0], [0,0,0,0,0,0,0,0], [-10,30,10,-50,-60,0,-20,0]]},
-      {"kind": "education", "default": 1, "values": [0, 2, 4, 7], "mood": [[0,0,-200,-30,-20,-90,0,0], [0,0,0,0,0,0,0,0], [0,0,80,20,10,40,0,0], [0,0,140,40,20,80,0,0]]},
-      {"kind": "health", "default": 1, "values": [0, 2, 4, 7], "mood": [[0,0,-150,-60,-60,-140,0,0], [0,0,0,0,0,0,0,0], [0,0,60,30,30,60,0,0], [0,0,110,60,60,110,0,0]]},
-      {"kind": "order", "default": 1, "values": [0, 2, 3, 5], "mood": [[-40,-60,10,0,20,0,-200,0], [0,0,0,0,0,0,0,0], [20,20,-10,0,-20,0,60,0], [40,40,-80,-40,-90,0,140,0]]}
+      {"kind": "education", "default": 1, "values": [0, 6, 13, 19], "mood": [[0,0,-200,-30,-20,-90,0,0], [0,0,0,0,0,0,0,0], [0,0,80,20,10,40,0,0], [0,0,140,40,20,80,0,0]]},
+      {"kind": "health", "default": 1, "values": [0, 2, 5, 12], "mood": [[0,0,-150,-60,-60,-140,0,0], [0,0,0,0,0,0,0,0], [0,0,60,30,30,60,0,0], [0,0,110,60,60,110,0,0]]},
+      {"kind": "order", "default": 1, "values": [0, 2, 3, 5], "mood": [[-40,-60,10,0,20,0,-200,0], [0,0,0,0,0,0,0,0], [20,20,-10,0,-20,0,60,0], [40,40,-80,-40,-90,0,140,0]]},
+      {"kind": "stateInvestment", "default": 1, "values": [0, 1], "mood": [[0,0,0,0,0,0,0,0], [0,0,0,0,0,0,0,0]]}
     ],
     "situations": {"angryPermille": 300, "angryDays": 5, "cooldownDays": 150, "strikeDays": 10, "riotDays": 8, "flightDays": 15, "intrigueDays": 12,
       "epidemicDays": 25, "shipDays": 10, "brainDrainDays": 20, "upswingDays": 15, "upswingPermille": 640, "shipChancePermille": 8, "quietDays": 20}

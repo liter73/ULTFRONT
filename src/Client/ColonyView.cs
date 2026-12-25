@@ -621,9 +621,9 @@ public partial class ColonyView : Control
                     $"Зарплата: {e.Wage * ColonyWorld.HoursPerDay / 1000.0:0.00} кр в сутки\n\nНанимает столько людей, сколько нужно вчерашним покупателям. Открывает и закрывает её частный капитал.";
             string level = e.MaxLevel > 1 ? $"\nУровень: {e.Level} из {e.MaxLevel}{(e.Upgrading ? " (идёт расширение)" : "")}" : "";
             return $"Владелец: {(e.Owner == SimOwner.State ? "государство" : "частный капитал")}\nСостояние: {StatusText(e.Status)}{level}\n" +
-                $"Рабочие: {N(e.Workers)} из {N(e.RequiredWorkers)} (город «{city}»)\nЗарплата: {e.Wage * ColonyWorld.HoursPerDay / 1000.0:0.00} кр в сутки{plot}\n" +
+                $"Рабочие: {N(e.Workers)}, мест {N(e.RequiredWorkers)}, для нынешних продаж нужно {N(e.WantedWorkers)} (город «{city}»)\nЗарплата: {e.Wage * ColonyWorld.HoursPerDay / 1000.0:0.00} кр в сутки{plot}\n" +
                 $"Оборудование: {e.ConditionPermille / 10.0:0.0}% · цикл {e.CycleHours} ч" +
-                (e.RenewableCapacityKg > 0 ? $"\nВозобновляемый запас: {N(e.RenewableKg)} / {N(e.RenewableCapacityKg)} кг" : "");
+                (e.RenewableCapacityKg > 0 ? $"\nВозобновляемый запас: {N(e.RenewableKg)} / {N(e.RenewableCapacityKg)} кг" : "") + (e.Closing ? ClosingText(s, e) : "");
         });
         var type = Config.Enterprises.First(t => t.Id == Find(Latest.World)!.Type);
         var activity = MakeButton("", () => Run(w => w.SetEnterpriseActive(id, Find(Latest.World)!.Suspended)));
@@ -631,7 +631,7 @@ public partial class ColonyView : Control
         _liveActions.Add(s =>
         {
             if (Find(s) is not { } e) return;
-            activity.Visible = e.Owner == SimOwner.State;
+            activity.Visible = e.Owner == SimOwner.State && !e.Closing;
             activity.Text = e.Suspended ? "Возобновить производство" : "Приостановить производство";
         });
         if (type.MaxLevel > 1)
@@ -643,11 +643,12 @@ public partial class ColonyView : Control
             _liveActions.Add(s =>
             {
                 if (Find(s) is not { } e) return;
-                upgrade.Visible = e.Owner == SimOwner.State && e.Level < e.MaxLevel;
+                upgrade.Visible = e.Owner == SimOwner.State && !e.Closing && e.Level < e.MaxLevel;
                 upgrade.Disabled = e.Upgrading;
                 upgrade.Text = e.Upgrading ? "Расширение идёт…" : $"Расширить до уровня {e.Level + 1} — {N(cost)} кр";
             });
         }
+        AddDemolition(overview, id);
         Tab("Финансы", s =>
         {
             if (Find(s) is not { } e) return null;
@@ -658,7 +659,8 @@ public partial class ColonyView : Control
             return $"Касса: {Cr(e.Cash)}\n\nВчера:\n  выручка {Cr(e.RevenueYesterday)}\n  затраты {Cr(e.CostsYesterday)}\n" +
                 $"  себестоимость выпуска {Cr(e.ProductionCostYesterday)}\n  себестоимость продаж {Cr(e.SoldCostYesterday)}\n  простой {Cr(e.IdleCostYesterday)} · обслуживание {Cr(e.MaintenanceYesterday)}\n" +
                 $"  порча запасов {Cr(e.SpoilageCostYesterday)}\n  операционный результат {Cr(e.RevenueYesterday - e.SoldCostYesterday - e.IdleCostYesterday - e.MaintenanceYesterday - e.SpoilageCostYesterday)}\n" +
-                $"  налог на прибыль {Cr(e.TaxYesterday)}\n  поток после налога {Cr(net)}\n  перечислено {payout} {Cr(e.DividendYesterday)}\n\nЦель резерва зарплат {Cr(salary)}.";
+                $"  налог на прибыль {Cr(e.TaxYesterday)}\n  поток после налога {Cr(net)}\n  перечислено {payout} {Cr(e.DividendYesterday)}\n\nЦель резерва зарплат {Cr(salary)}." +
+                (e.GrowthFund > 0 ? $"\nДиректор копит прибыль на расширение: {Cr(e.GrowthFund)} сверх резерва." : "");
         });
         Tab("Товары", s =>
         {
@@ -666,6 +668,9 @@ public partial class ColonyView : Control
             if (e.InCity)
                 return string.Join("\n", e.Outputs.Select(g => $"{s.Goods[g].Name}: {Price(s.Goods[g], e.Price[g])}, вчера оказано {N(e.ProducedYesterdayKg)} ч")
                     .Concat(e.Inputs.Select(g => $"Материалы: {s.Goods[g].Name}, на складе {N(e.StockKg[g])} кг")));
+            if (e.Closing)
+                return "Распродажа, цены снижаются каждый день:\n" + string.Join("\n", s.Goods.Select((good, g) => (good, g)).Where(x => e.StockKg[x.g] > 0)
+                    .Select(x => $"{x.good.Name} — {N(e.StockKg[x.g])} кг, цена {e.Price[x.g]} кр/т").DefaultIfEmpty("Склад пуст."));
             var lines = e.Outputs.Select(g => $"Выпуск: {s.Goods[g].Name} — цена {e.Price[g]} кр/т, на складе {N(e.StockKg[g])} кг")
                 .Concat(e.Inputs.Select(g => $"Сырьё: {s.Goods[g].Name} — на складе {N(e.StockKg[g])} кг"));
             string batch = e.LastBatch is { } run
@@ -744,18 +749,6 @@ public partial class ColonyView : Control
         finally { _quoteBusy = false; }
     }
 
-    private void BuildProjectTabs(long id)
-    {
-        Title(s => s.Projects.FirstOrDefault(p => p.Id == id) is { } p ? $"Стройка: {p.Name}" : null);
-        Tab("Обзор", s =>
-        {
-            if (s.Projects.FirstOrDefault(p => p.Id == id) is not { } p) return null;
-            string stage = p.SteelDeliveredKg < p.SteelRequiredKg ? "закупает сталь" : $"строится, осталось {p.HoursLeft} ч";
-            return $"Заказчик: {(p.Owner == SimOwner.State ? "государство" : "частный капитал")}\nЭтап: {stage}\n" +
-                $"Сталь: {N(p.SteelDeliveredKg)} из {N(p.SteelRequiredKg)} кг";
-        });
-    }
-
     private void BuildRoadTabs(long id)
     {
         Title(s => s.Roads.FirstOrDefault(r => r.Id == id) is { } r ? $"Магистраль {r.LengthKm:0} км" : null);
@@ -781,6 +774,7 @@ public partial class ColonyView : Control
         EnterpriseStatus.ResourceRecovering => "восстановление природного запаса",
         EnterpriseStatus.Suspended => "приостановлено владельцем",
         EnterpriseStatus.Strike => "забастовка",
+        EnterpriseStatus.Closing => "сносится",
         _ => status.ToString()
     };
 
@@ -1095,7 +1089,7 @@ public partial class ColonyView : Control
             float progress = p.SteelRequiredKg == 0 ? 1 : (float)p.SteelDeliveredKg / p.SteelRequiredKg;
             DrawCircle(at, 9, outline);
             DrawArc(at, 8, -Mathf.Pi / 2, -Mathf.Pi / 2 + Mathf.Tau * progress, 24, new Color("e7a04a"), 3, true);
-            DrawString(font, at + new Vector2(-4, 4), "+", HorizontalAlignment.Left, -1, 12, new Color("e7a04a"));
+            DrawString(font, at + new Vector2(-4, 4), p.Cancelled || p.Kind == ProjectKind.Demolition ? "×" : "+", HorizontalAlignment.Left, -1, 12, new Color("e7a04a"));
             if (SelectedKind == ColonyPick.Project && SelectedId == p.Id) DrawArc(at, 12, 0, Mathf.Tau, 24, new Color("ffe09a"), 2, true);
         }
         foreach (var e in s.Enterprises)

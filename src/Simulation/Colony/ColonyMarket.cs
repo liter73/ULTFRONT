@@ -202,6 +202,20 @@ public sealed partial class ColonyWorld
         /// <summary>What the buyer lacks for one day of use; the rest of its demand only refills a reserve.</summary>
         public long Missing;
         public long Sponsor;
+        /// <summary>Money on the account that is set aside for something else: a site's builders.</summary>
+        public long Reserved;
+    }
+
+    /// <summary>Whoever has goods to sell: an enterprise, or an abandoned site with its steel.</summary>
+    private sealed record Seller(Enterprise? Firm, Project? Site = null)
+    {
+        public long Id => Firm?.Id ?? Site!.Id;
+        public Dir Position => Firm?.Position ?? Site!.Position;
+        public long CityId => Firm?.CityId ?? Site!.CityId;
+        /// <summary>It sells off and leaves, so buyers cannot count on it.</summary>
+        public bool Leaving => Firm is not { Closing: false };
+        public long Price(int good) => Firm?.Price[good] ?? Site!.SalePrice;
+        public long Stock(int good) => Firm?.Stock[good] ?? Site!.SteelDelivered;
     }
 
     /// <summary>
@@ -216,11 +230,13 @@ public sealed partial class ColonyWorld
         for (int g = 0; g < goodCount; g++)
         {
             if (IsService(g)) continue;
+            if (State.Hour % HoursPerDay == 0) foreach (var e in State.Enterprises) e.Orders[g] = 0;
             long? galactic = GalacticPrice(g);
-            var sellers = State.Enterprises.Where(e => e.Price[g] > 0 && e.Stock[g] > 0).ToList();
+            var sellers = State.Enterprises.Where(e => e.Price[g] > 0 && e.Stock[g] > 0).Select(e => new Seller(e)).ToList();
+            if (g == steel) sellers.AddRange(State.Projects.Where(p => p.SaleEnds > 0 && p.SteelDelivered > 0).Select(p => new Seller(null, p)));
             buyers.Clear();
             // With no domestic supply at all, buyers plan around the galactic delivery time and order that much earlier.
-            int leadHours = sellers.Count == 0 && galactic is not null ? Config.Galactic.DeliveryHours : 0;
+            int leadHours = sellers.All(s => s.Leaving) && galactic is not null ? Config.Galactic.DeliveryHours : 0;
             CollectBuyers(g, buyers, leadHours);
             if (buyers.Count == 0) { if (State.Hour % HoursPerDay == 0) RecordShortage(g, 0); continue; }
             int offset = (int)(State.Hour % buyers.Count);
@@ -230,6 +246,7 @@ public sealed partial class ColonyWorld
             if (State.Hour % HoursPerDay != 0) continue;
             RecordShortage(g, buyers.Where(b => b.Kind == BuyerKind.City).Sum(b => b.Demand) * HoursPerDay / (HoursPerDay + Config.Market.HouseholdBufferHours) +
                 buyers.Where(b => b.Kind == BuyerKind.Enterprise).Sum(b => b.Demand) * HoursPerDay / (Config.Market.InputStockHours + leadHours));
+            ShareOrders(g, buyers.Where(b => b.Kind != BuyerKind.City).Sum(b => b.Demand));
             long shortfall = buyers.Where(b => b.Urgent).Sum(b => Math.Min(b.Demand, b.Missing));
             // A seller that ends the day sold out while buyers still wanted more is underpricing too, even if those buyers
             // had cargo on the way. This part applies only to importable goods and stops at the import price, which caps what
@@ -238,11 +255,19 @@ public sealed partial class ColonyWorld
             if (shortfall == 0 && backlog == 0) continue;
             foreach (var e in State.Enterprises)
             {
-                if (e.Price[g] == 0 || e.Status == EnterpriseStatus.Depleted) continue;
+                if (e.Price[g] == 0 || e.Closing || e.Status == EnterpriseStatus.Depleted) continue;
                 bool soldOut = e.Stock[g] < HourlyOutput(e, g);
                 e.UnmetToday[g] += shortfall + (soldOut && e.Price[g] < galactic ? backlog : 0);
             }
         }
+    }
+
+    /// <summary>Orders of plants and building sites nobody could fill today: producers share them by capacity and staff up for them.</summary>
+    private void ShareOrders(int g, long ordered)
+    {
+        var makers = ordered == 0 ? [] : State.Enterprises.Where(e => !e.Closing && !e.Suspended && HourlyOutput(e, g) > 0).ToArray();
+        long all = makers.Sum(e => HourlyOutput(e, g));
+        foreach (var e in makers) e.Orders[g] = (long)((Int128)ordered * HourlyOutput(e, g) / all);
     }
 
     private void CollectBuyers(int g, List<Buyer> buyers, int leadHours)
@@ -260,7 +285,7 @@ public sealed partial class ColonyWorld
                 type.Inputs.Where(i => Config.GoodIndex(i.Good) == g).Sum(i => (long)((Int128)Kg(i.Kg) * e.Level * WantedWorkers(e) / Capacity(e)) / type.CycleHours);
             long maintenance = g == steel ? MaintenanceNeed(e) : 0;
             long target = input * (Config.Market.InputStockHours + leadHours) + maintenance;
-            long want = target - e.Stock[g] - e.InTransit[g];
+            long want = Math.Max(target - e.Stock[g] - e.InTransit[g], leadHours > 0 || input == 0 ? 0 : UntilImportsArrive(e, g, input));
             if (want > 0) buyers.Add(new Buyer { Kind = BuyerKind.Enterprise, Id = e.Id, Position = e.Position, Account = Ledger.EnterpriseAccount(e.Id), Demand = want, Exclude = e.Id,
                 Missing = Math.Max(0, input * HoursPerDay + maintenance - e.Stock[g] - e.InTransit[g]),
                 Urgent = e.Stock[g] + e.InTransit[g] < input * (Config.Market.GalacticUrgencyHours + leadHours) + maintenance });
@@ -268,10 +293,23 @@ public sealed partial class ColonyWorld
         if (g == steel)
             foreach (var p in State.Projects)
             {
+                if (p.Cancelled) continue;
                 long want = p.SteelRequired - p.SteelDelivered - p.SteelInTransit;
                 if (want > 0) buyers.Add(new Buyer { Kind = BuyerKind.Project, Id = p.Id, Position = p.Position, Account = Ledger.ProjectAccount(p.Id), Demand = want,
-                    Sponsor = p.Owner == Owner.State ? Ledger.Treasury : Ledger.Investors });
+                    Sponsor = p.Owner == Owner.State ? Ledger.Treasury : Ledger.Investors, Reserved = p.WorkCost - p.WorkPaid });
             }
+    }
+
+    /// <summary>
+    /// Imports on the way do not keep a plant running before they arrive: what it lacks to work until then, it buys nearby.
+    /// </summary>
+    private long UntilImportsArrive(Enterprise e, int g, long perHour)
+    {
+        if (e.InTransit[g] == 0) return 0;
+        var imports = State.Shipments.Where(s => s.Galactic && s.BuyerKind == BuyerKind.Enterprise && s.BuyerId == e.Id && s.Good == g).ToArray();
+        long near = e.Stock[g] + e.InTransit[g] - imports.Sum(s => s.Grams);
+        long next = imports.Where(s => s.ArriveHour > State.Hour + near / perHour).Select(s => s.ArriveHour - State.Hour).DefaultIfEmpty(0).Min();
+        return perHour * Math.Min(next, Config.Market.InputStockHours) - near;
     }
 
     private long NeedPerDay(City city, int g)
@@ -283,16 +321,16 @@ public sealed partial class ColonyWorld
         return sum;
     }
 
-    private void Buy(int g, Buyer buyer, List<Enterprise> sellers, long? galactic)
+    private void Buy(int g, Buyer buyer, List<Seller> sellers, long? galactic)
     {
         for (int round = 0; round < 6 && buyer.Demand > 0; round++)
         {
-            Enterprise? best = null; Route? bestRoute = null; double bestDelivered = double.MaxValue;
+            Seller? best = null; Route? bestRoute = null; double bestDelivered = double.MaxValue;
             foreach (var s in sellers)
             {
-                if (s.Stock[g] == 0 || s.Id == buyer.Exclude) continue;
+                if (s.Stock(g) == 0 || s.Id == buyer.Exclude) continue;
                 var route = Usable(RouteFor(s.Position, buyer.Position), s.Position, buyer.Position);
-                double delivered = s.Price[g] + route.CostPerKg;
+                double delivered = s.Price(g) + route.CostPerKg;
                 if (delivered < bestDelivered) { best = s; bestRoute = route; bestDelivered = delivered; }
             }
             Route? galacticRoute = null;
@@ -305,16 +343,16 @@ public sealed partial class ColonyWorld
             }
             if (bestRoute is null) return;
             bool fromGalaxy = galacticRoute is not null;
-            long price = fromGalaxy ? galactic!.Value : best!.Price[g];
-            long available = fromGalaxy ? long.MaxValue : best!.Stock[g];
+            long price = fromGalaxy ? galactic!.Value : best!.Price(g);
+            long available = fromGalaxy ? long.MaxValue : best!.Stock(g);
             if (buyer.Sponsor != 0)
             {
                 // Cost overruns of a construction site are covered by its owner while the owner can pay.
                 long needed = (long)Math.Ceiling(buyer.Demand * bestDelivered / 1000.0);
-                long have = State.Ledger.Balance(buyer.Account);
+                long have = State.Ledger.Balance(buyer.Account) - buyer.Reserved;
                 if (needed > have) PayUpTo(buyer.Sponsor, buyer.Account, needed - have, MoneyReason.ConstructionTopUp);
             }
-            long cash = State.Ledger.Balance(buyer.Account);
+            long cash = State.Ledger.Balance(buyer.Account) - buyer.Reserved;
             long affordable = (long)Math.Floor(cash * 1000.0 / Math.Max(1e-9, bestDelivered));
             long grams = Math.Min(Math.Min(buyer.Demand, available), Math.Min(affordable, RoadRoom(bestRoute,fromGalaxy)));
             long pay = 0, fee = 0;
@@ -333,7 +371,7 @@ public sealed partial class ColonyWorld
     private Route Usable(Route route, Dir from, Dir to,bool imported=false) =>
         route.Roads.Length > 0 && RoadRoom(route,imported) == 0 ? MakeRoute(Weighted(from, to), 0, []) : route;
 
-    private void Settle(int g, Buyer buyer, Enterprise? seller, Route route, long grams, long price, long pay, long fee)
+    private void Settle(int g, Buyer buyer, Seller? seller, Route route, long grams, long price, long pay, long fee)
     {
         City haulers;
         List<StockLot> cargo;
@@ -348,10 +386,16 @@ public sealed partial class ColonyWorld
         }
         else
         {
-            Pay(buyer.Account, Ledger.EnterpriseAccount(seller.Id), pay, buyer.Kind == BuyerKind.Foreign ? MoneyReason.Export : MoneyReason.Sale, g, grams);
-            cargo = TakeStock(seller.Stock, seller.Lots, g, grams);
-            seller.SoldCostToday += LotCost(cargo);
-            seller.RevenueToday += pay;
+            Pay(buyer.Account, seller.Firm is null ? Ledger.ProjectAccount(seller.Id) : Ledger.EnterpriseAccount(seller.Id), pay,
+                buyer.Kind == BuyerKind.Foreign ? MoneyReason.Export : MoneyReason.Sale, g, grams);
+            if (seller.Firm is { } firm)
+            {
+                cargo = TakeStock(firm.Stock, firm.Lots, g, grams);
+                firm.SoldCostToday += LotCost(cargo);
+                firm.RevenueToday += pay;
+                firm.SoldToday[g] = checked(firm.SoldToday[g] + grams);
+            }
+            else cargo = TakeSteel(seller.Site!, grams);
             haulers = CityById(seller.CityId)!;
         }
         // Haulage is paid to the carriers living in the seller's city (the galaxy's cargo is hauled from the first colony).

@@ -228,8 +228,7 @@ public sealed partial class ColonyWorld
         State.StateIncomeToday += toState;
         Pay(account, Ledger.Investors, due - toState, MoneyReason.Rent);
         // Landlords live on part of the rent; what capital does not need for new projects they spend at home too.
-        long fund = Math.Max(0, Credits(Config.Investors.StartCapital) - State.Ledger.Balance(Ledger.Investors));
-        long toOwners = Math.Max((due - toState) * Config.Fiscal.OwnerConsumptionPermille / 1000, due - toState - fund);
+        long toOwners = Math.Max((due - toState) * Config.Fiscal.OwnerConsumptionPermille / 1000, due - toState - CapitalLacking());
         Pay(Ledger.Investors, account, toOwners, MoneyReason.OwnerIncome);
         city.IncomeToday += toOwners;
         Attribute(city, IncomeSource.Capital, toOwners);
@@ -241,7 +240,7 @@ public sealed partial class ColonyWorld
     }
 
     private long QuarterOutlay => checked(Credits(Rules.Housing.BuildCost) + Value(Kg(Rules.Housing.BuildSteelKg), State.MarketPrice[steel]) * 3 / 2);
-    private long PlacesUnderConstruction(City city) => State.Projects.Count(p => p.Kind == ProjectKind.Housing && p.CityId == city.Id) * Rules.Housing.Places;
+    private long PlacesUnderConstruction(City city) => State.Projects.Count(p => p.Kind == ProjectKind.Housing && !p.Cancelled && p.CityId == city.Id) * Rules.Housing.Places;
 
     /// <summary>Player command: a state housing quarter in a city.</summary>
     public CommandResult BuildHousing(long cityId) =>
@@ -250,15 +249,11 @@ public sealed partial class ColonyWorld
     private CommandResult BuildHousing(City city, Owner owner)
     {
         var h = Rules.Housing;
-        if (State.Projects.Count(p => p.Kind == ProjectKind.Housing && p.CityId == city.Id && p.Owner == owner) >= 4)
+        if (State.Projects.Count(p => p.Kind == ProjectKind.Housing && !p.Cancelled && p.CityId == city.Id && p.Owner == owner) >= 4)
             return CommandResult.Fail("Строители заняты: в городе уже строятся четыре квартала.");
         var result = StartProject(ProjectKind.Housing, "housing", $"Жилой квартал · {city.Name}", owner, city.Position, city.Position, null,
-            Credits(h.BuildCost), Ledger.CityAccount(city.Id), Kg(h.BuildSteelKg), h.BuildHours, 0);
-        if (result.Ok)
-        {
-            State.Projects[^1].CityId = city.Id;
-            if (owner == Owner.State) Log($"Государство строит жилой квартал в городе «{city.Name}».");
-        }
+            Credits(h.BuildCost), city.Id, Kg(h.BuildSteelKg), h.BuildHours, 0);
+        if (result.Ok && owner == Owner.State) Log($"Государство строит жилой квартал в городе «{city.Name}».");
         return result;
     }
 
@@ -273,8 +268,8 @@ public sealed partial class ColonyWorld
             if (State.Projects.Any(p => p.Kind == ProjectKind.Housing && p.CityId == city.Id && p.Owner == Owner.Private)) continue;
             long outlay = QuarterOutlay, income = Rules.Housing.Places * city.RentPerDay;
             if (outlay / Math.Max(1, income) >= Config.Investors.MaxPaybackDays) continue;
-            // Homes are built from what production does not need: half of the opening capital stays free for farms and plants.
-            long lacking = outlay + Credits(Config.Investors.StartCapital) / 2 - State.Ledger.Balance(Ledger.Investors), savings = Ledger.CityAccount(city.Id);
+            // Homes are built from what the best project in production does not need.
+            long lacking = checked(outlay + State.CapitalGoal) - State.Ledger.Balance(Ledger.Investors), savings = Ledger.CityAccount(city.Id);
             if (lacking > 0)
             {
                 lacking = Math.Min(lacking, outlay);

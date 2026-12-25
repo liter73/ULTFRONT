@@ -15,7 +15,8 @@ public sealed record EnterpriseView(long Id, string Type, string Name, Owner Own
     long[] Price, long ProducedYesterdayKg, long RevenueYesterday, long CostsYesterday, long TaxYesterday, long DividendYesterday,
     int ConditionPermille, long RenewableKg, long RenewableCapacityKg, int CycleHours, long ProductionCostYesterday,
     long SoldCostYesterday, long IdleCostYesterday, long MaintenanceYesterday, long WasteYesterdayKg, int[] StockQuality,
-    int LotCount, bool Suspended, long InventoryValue, long SpoilageCostYesterday, ProductionRun? LastBatch, bool InCity);
+    int LotCount, bool Suspended, long InventoryValue, long SpoilageCostYesterday, ProductionRun? LastBatch, bool InCity, bool Closing, long SaleEnds,
+    long WantedWorkers, long GrowthFund);
 /// <summary>Static outline and starting reserves of a basin; built once and shared by every snapshot.</summary>
 public sealed record BasinView(long Id, int Good, Dir Center, double SizeKm, int[] Cells, long[] InitialTonnes)
 {
@@ -24,7 +25,7 @@ public sealed record BasinView(long Id, int Good, Dir Center, double SizeKm, int
 /// <summary>A plot that differs from untouched state land: sold, built on or partly mined.</summary>
 public sealed record PlotView(int Cell, long BasinId, int Good, Owner Owner, long RemainingTonnes, long InitialTonnes, long? EnterpriseId, long? ProjectId);
 public sealed record ProjectView(long Id, ProjectKind Kind, string Type, string Name, Owner Owner, Dir Position, Dir End, int? Cell, long? EnterpriseId,
-    long SteelRequiredKg, long SteelDeliveredKg, int HoursLeft);
+    long SteelRequiredKg, long SteelDeliveredKg, int HoursLeft, int HoursTotal, long WorkCost, long WorkPaid, long Cash, bool Cancelled, long SaleEnds);
 public sealed record RoadView(long Id, Dir A, Dir B, double LengthKm, long FlowYesterdayKg, long CapacityKgPerHour);
 public sealed record ShipmentView(Dir From, Dir To, int Good, long Kg, bool Galactic, bool ViaRoad, Dir Position, long HoursLeft, bool Waiting);
 /// <summary>One social category: people, shares (permille), raw influence per channel and income per source over the window
@@ -115,14 +116,15 @@ public sealed partial class ColonyWorld
         {
             var t = types[e.Type];
             return new EnterpriseView(e.Id, e.Type, t.Name, e.Owner, e.CityId, e.Position, e.Cell, e.Level, t.MaxLevel,
-                s.Projects.Any(p => p.Kind == ProjectKind.Upgrade && p.EnterpriseId == e.Id), e.Workers, Capacity(e), e.Wage,
+                Expanding(e), e.Workers, Capacity(e), e.Wage,
                 s.Ledger.Balance(Ledger.EnterpriseAccount(e.Id)), e.Status,
                 t.Outputs.Select(o => Config.GoodIndex(o.Good)).ToArray(), t.Inputs.Select(i => Config.GoodIndex(i.Good)).ToArray(),
                 e.Stock.Select(Kg).ToArray(), e.Price.ToArray(), Kg(e.ProducedYesterday), e.RevenueYesterday, e.CostsYesterday,
                 e.TaxYesterday, e.DividendYesterday, e.ConditionPermille, Kg(e.RenewableGrams), Kg(e.RenewableCapacity),
                 t.CycleHours, e.ProductionCostYesterday, e.SoldCostYesterday, e.IdleCostYesterday, e.MaintenanceYesterday,
                 Kg(e.WasteYesterday), Config.Goods.Select(g => LotQuality(e.Lots.Where(l => l.GoodId == g.Id))).ToArray(),
-                e.Lots.Count, e.Suspended, LotCost(e.Lots), e.SpoilageCostYesterday, e.LastBatch, InCity(e));
+                e.Lots.Count, e.Suspended, LotCost(e.Lots), e.SpoilageCostYesterday, e.LastBatch, InCity(e), e.Closing, e.SaleEnds,
+                WantedWorkers(e), GrowthFund(e));
         }).ToArray();
         basinViews ??= s.Basins.Select(b => new BasinView(b.Id, b.Good, b.Center, b.SizeKm, b.Cells.ToArray(),
             b.InitialGrams.Select(x => x / 1_000_000).ToArray())).ToArray();
@@ -139,7 +141,8 @@ public sealed partial class ColonyWorld
                     built ? eid : null, building ? pid : null));
             }
         var projects = s.Projects.Select(p => new ProjectView(p.Id, p.Kind, p.Type, p.Name, p.Owner, p.Position, p.End, p.Cell, p.EnterpriseId,
-            Kg(p.SteelRequired), Kg(p.SteelDelivered), p.HoursLeft)).ToArray();
+            Kg(p.SteelRequired), Kg(p.SteelDelivered), p.HoursLeft, p.HoursTotal, p.WorkCost, p.WorkPaid,
+            s.Ledger.Balance(Ledger.ProjectAccount(p.Id)), p.Cancelled, p.SaleEnds)).ToArray();
         var roads = s.Roads.Select(r => new RoadView(r.Id, Node(r.A).Position, Node(r.B).Position, r.LengthKm, Kg(r.FlowYesterday),
             Config.Transport.RoadCapacityKgPerHour)).ToArray();
         var shipments = s.Shipments.Where(x => x.Grams >= 1000).Take(SnapshotShipmentLimit)

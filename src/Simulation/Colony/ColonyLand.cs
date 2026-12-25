@@ -371,16 +371,15 @@ public sealed partial class ColonyWorld
     private CommandResult UpgradeEnterprise(Enterprise e)
     {
         var type = types[e.Type];
+        if (e.Closing) return CommandResult.Fail("Предприятие сносят.");
         if (e.Level >= type.MaxLevel) return CommandResult.Fail($"{type.Name}: уже наибольший уровень ({type.MaxLevel}).");
-        if (State.Projects.Any(p => p.Kind == ProjectKind.Upgrade && p.EnterpriseId == e.Id)) return CommandResult.Fail("Расширение уже идёт.");
+        if (Expanding(e)) return CommandResult.Fail("Расширение уже идёт.");
         long permille = Config.Land.UpgradeCostPermille;
         var result = StartProject(ProjectKind.Upgrade, type.Id, $"{type.Name}: уровень {e.Level + 1}", e.Owner, e.Position, e.Position, e.Cell,
-            Credits(type.BuildCost) * permille / 1000, Ledger.CityAccount(e.CityId), Kg(type.BuildSteelKg) * permille / 1000, type.BuildHours, 0);
+            Credits(type.BuildCost) * permille / 1000, e.CityId, Kg(type.BuildSteelKg) * permille / 1000, type.BuildHours, 0);
         if (result.Ok)
         {
-            var project = State.Projects[^1];
-            project.EnterpriseId = e.Id;
-            project.CityId = e.CityId;
+            State.Projects[^1].EnterpriseId = e.Id;
             if (!InCity(e)) Log($"{(e.Owner == Owner.State ? "Государство" : "Частный капитал")} расширяет: {type.Name} до уровня {e.Level + 1}.");
         }
         return result;
@@ -392,6 +391,37 @@ public sealed partial class ColonyWorld
         int g = Config.GoodIndex(o.Good);
         return (State.Shortage[g] + State.ImportedYesterday[g]) / (double)(Kg(o.Kg) * HoursPerDay / type.CycleHours);
     });
+
+    /// <summary>
+    /// Days in which one more level pays for itself at today's prices, for a plant that runs at full staff and sells all it makes;
+    /// null where there is no reason to grow. Capacity is worth adding while it earns more than it costs (Tobin's q above one).
+    /// </summary>
+    private double? ExpansionPayback(Enterprise e)
+    {
+        var type = types[e.Type];
+        var city = CityById(e.CityId)!;
+        if (InCity(e) || e.Closing || e.Level >= type.MaxLevel || e.Status != EnterpriseStatus.Working || e.Workers < Capacity(e) ||
+            Recruitable(city) < type.Workers / 2 || Expanding(e) ||
+            type.Outputs.Any(o => e.Stock[Config.GoodIndex(o.Good)] > HourlyOutput(e, Config.GoodIndex(o.Good)) * Config.Market.TargetStockHours)) return null;
+        double profit = LevelProfitPerDay(type, e.Position, city) * (type.Site == EnterpriseSite.Basin ? 1 : Math.Min(1, UnservedLoad(type)));
+        return profit <= 0 ? null : UpgradeOutlay(type) / profit;
+    }
+
+    /// <summary>What a state enterprise holds back from its profit for its own growth, when the law leaves that to its directors.</summary>
+    private long GrowthFund(Enterprise e) => e.Owner == Owner.State && PolicyValue(PolicyKind.StateInvestment) > 0 &&
+        ExpansionPayback(e) < Config.Investors.MaxPaybackDays ? UpgradeOutlay(types[e.Type]) : 0;
+
+    /// <summary>Directors expand their plants on saved profit, by the same measure of payback as private owners.</summary>
+    private void InvestStateProfits()
+    {
+        foreach (var e in State.Enterprises.ToArray())
+        {
+            long fund = GrowthFund(e), account = Ledger.EnterpriseAccount(e.Id);
+            if (fund == 0 || State.Ledger.Balance(account) < fund + CashReserve(e)) continue;
+            Pay(account, Ledger.Treasury, fund, MoneyReason.StateProfit);
+            UpgradeEnterprise(e);
+        }
+    }
 
     /// <summary>
     /// Private capital works its own plots: it opens a mine on a free private plot, or expands a private mine that runs
@@ -425,8 +455,15 @@ public sealed partial class ColonyWorld
             Log($"Частный капитал возобновляет работу «{type.Name}».");
             return;
         }
-        double bestPayback = Config.Investors.MaxPaybackDays;
+        double bestPayback = Config.Investors.MaxPaybackDays, goalPayback = bestPayback;
         Action? best = null;
+        State.CapitalGoal = 0;
+        // The best project is what capital saves for; the best one it can pay for now is started.
+        bool Worth(double days, long cost)
+        {
+            if (days < goalPayback) { goalPayback = days; State.CapitalGoal = cost; }
+            return cost <= capital && days < bestPayback;
+        }
         foreach (var plot in State.Basins.SelectMany(b => b.Cells.Select((_, i) => new PlotRef(b, i))))
         {
             if (plot.Owner != Owner.Private || Occupied(plot.Cell) || plot.Basin.RemainingGrams[plot.Index] == 0) continue;
@@ -435,29 +472,22 @@ public sealed partial class ColonyWorld
             if (type is null || CommuteCity(at) is not { } city || Recruitable(city) < type.Workers / 2) continue;
             long cost = MineOutlay(type);
             double profit = LevelProfitPerDay(type, at, city);
-            if (profit <= 0 || cost > capital || cost / profit >= bestPayback) continue;
+            if (profit <= 0 || !Worth(cost / profit, cost)) continue;
             bestPayback = cost / profit;
             best = () => BuildEnterprise(type.Id, at, Owner.Private);
         }
         foreach (var e in State.Enterprises)
         {
-            if (e.Owner != Owner.Private || InCity(e) || e.Status != EnterpriseStatus.Working || e.Workers < Capacity(e)) continue;
-            var type = types[e.Type];
-            var city = CityById(e.CityId)!;
-            if (e.Level >= type.MaxLevel || Recruitable(city) < type.Workers / 2) continue;
-            if (State.Projects.Any(p => p.Kind == ProjectKind.Upgrade && p.EnterpriseId == e.Id)) continue;
-            long cost = UpgradeOutlay(type);
-            double profit = LevelProfitPerDay(type, e.Position, city) * (type.Site == EnterpriseSite.Basin ? 1 : Math.Min(1, UnservedLoad(type)));
-            if (profit <= 0 || cost > capital || cost / profit >= bestPayback) continue;
-            bestPayback = cost / profit;
+            if (e.Owner != Owner.Private || ExpansionPayback(e) is not double days || !Worth(days, UpgradeOutlay(types[e.Type]))) continue;
+            bestPayback = days;
             var target = e;
             best = () => UpgradeEnterprise(target);
         }
         foreach (var type in Config.Enterprises.Where(t => t.Site == EnterpriseSite.NearCity && t.PrivateAllowed))
         {
-            if (State.Projects.Any(p => p.Kind == ProjectKind.Enterprise && p.Type == type.Id)) continue;
+            if (State.Projects.Any(p => p.Kind == ProjectKind.Enterprise && !p.Cancelled && p.Type == type.Id)) continue;
             // An idle plant of the same kind already can serve this demand.
-            if (State.Enterprises.Any(e => e.Type == type.Id && (e.Suspended || e.Status is EnterpriseStatus.Overstocked or EnterpriseStatus.NoInputs))) continue;
+            if (State.Enterprises.Any(e => e.Type == type.Id && !e.Closing && (e.Suspended || e.Status == EnterpriseStatus.NoInputs || StaffForSales(e) < Capacity(e)))) continue;
             double load = UnservedLoad(type);
             if (load <= 0) continue;
             foreach (var city in State.Cities)
@@ -465,7 +495,7 @@ public sealed partial class ColonyWorld
                 if (Recruitable(city) < type.Workers / 2) continue;
                 long cost = MineOutlay(type);
                 double profit = LevelProfitPerDay(type, city.Position, city) * Math.Min(1, load);
-                if (profit <= 0 || cost > capital || cost / profit >= bestPayback) continue;
+                if (profit <= 0 || !Worth(cost / profit, cost)) continue;
                 for (int i = 0; i < 16; i++)
                 {
                     Dir at = city.Position.Offset(i * Math.Tau / 16, 20 / RadiusKm);
@@ -480,10 +510,21 @@ public sealed partial class ColonyWorld
         best?.Invoke();
     }
 
+    /// <summary>
+    /// What private capital still has to put by: the best project and a week of its plants' costs, which owners carry before they
+    /// close one. Money beyond that has no use in business, and the owners live on it (free cash flow: Jensen, 1986).
+    /// </summary>
+    private long CapitalLacking()
+    {
+        long week = State.Enterprises.Where(e => e.Owner == Owner.Private && !e.Suspended).Sum(e => e.CostsYesterday) * 7;
+        return Math.Max(0, checked(State.CapitalGoal + week) - State.Ledger.Balance(Ledger.Investors));
+    }
+
     public CommandResult SetEnterpriseActive(long id, bool active)
     {
         var e = State.Enterprises.FirstOrDefault(e => e.Id == id);
         if (e is null || e.Owner != Owner.State) return CommandResult.Fail("Управлять можно только государственным предприятием.");
+        if (e.Closing) return CommandResult.Fail("Предприятие сносят.");
         e.Suspended = !active;
         if (!active)
         {
