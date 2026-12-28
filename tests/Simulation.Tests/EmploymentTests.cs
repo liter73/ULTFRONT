@@ -171,24 +171,4 @@ public sealed class EmploymentTests
                 Assert.Contains(world.State.Projects, p => p.Owner == Owner.Private);
         }
     }
-
-    [Fact]
-    public void SavesOfVersionTwelveGetTheNewLawAndASalesMemory()
-    {
-        var world = ColonyWorlds.New();
-        ColonyWorlds.Run(world, 24 * 20);
-        var node = JsonNode.Parse(world.ExportJson())!.AsObject();
-        node["SchemaVersion"] = 12;
-        foreach (string list in new[] { "Policies", "PolicyHour" }) node[list]!.AsArray().RemoveAt((int)PolicyKind.StateInvestment);
-        Assert.True(node.Remove("CapitalGoal"));
-        foreach (var e in node["Enterprises"]!.AsArray())
-            foreach (string gone in new[] { "SoldToday", "Orders", "UsualSales" }) Assert.True(e!.AsObject().Remove(gone), gone);
-        var restored = ColonyWorld.Restore(ColonyWorlds.Config with { NaturalLandscape = false }, node.Deserialize<ColonyState>(ColonyWorld.SaveOptions())!);
-        Assert.Equal(ColonyState.CurrentSchemaVersion, restored.State.SchemaVersion);
-        Assert.Equal(1, restored.PolicyValue(PolicyKind.StateInvestment));
-        long before = restored.Capital.Employed;
-        ColonyWorlds.Run(restored, 24);
-        Assert.InRange(restored.Capital.Employed, before * 7 / 10, before * 14 / 10);
-        restored.CheckInvariants();
-    }
 }

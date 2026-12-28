@@ -144,19 +144,4 @@ public sealed class DemolitionTests
         Assert.True(world.Demolish(mine.Id).Ok);
         ColonyWorlds.Run(world, 24);
     }
-
-    [Fact]
-    public void SitesOfOlderSavesWerePaidForAlready()
-    {
-        var (world, site, type) = Mine();
-        var state = JsonSerializer.Deserialize<ColonyState>(world.ExportJson(), ColonyWorld.SaveOptions())!;
-        state.SchemaVersion = 12;
-        var old = state.Projects.Single(p => p.Id == site.Id);
-        // The former model paid the builders on the first day and knew neither the price nor the length of the work.
-        old.HoursTotal = 0; old.WorkCost = 0; old.HoursLeft = type.BuildHours - 10;
-        var restored = ColonyWorld.Restore(ColonyWorlds.Config with { NaturalLandscape = false }, state);
-        Assert.Equal(type.BuildHours, restored.State.Projects.Single(p => p.Id == site.Id).HoursTotal);
-        Assert.True(restored.CancelProject(site.Id).Ok);
-        ColonyWorlds.Run(restored, 24);
-    }
 }

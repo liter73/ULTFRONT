@@ -228,23 +228,4 @@ public sealed class SupplyTests
         Assert.Empty(w.RouteFor(a, b).Roads);
         Assert.Equal(w.StateHash(), Reload(w).StateHash());
     }
-
-    [Fact]
-    public void Version13CargoGetsAnOrderButNoSecondInvoice()
-    {
-        var w = ColonyWorlds.New(7);
-        var p = Site(w);
-        Stock(w, 1_000_000);
-        ColonyWorlds.Run(w, 1);
-        p.Order = null;
-        w.State.SchemaVersion = 13;
-        foreach (var s in w.State.Shipments) s.OrderLine = 0;
-        var migrated = Reload(w);
-        var order = migrated.State.Projects.Single().Order!;
-        Assert.Null(order.PlacedHour);
-        Assert.Equal(0, Assert.Single(order.Lines).PaymentId);
-        Assert.Equal(w.State.PaymentHistory!.NextId, migrated.State.PaymentHistory!.NextId);
-        ColonyWorlds.Run(migrated, 24);
-        Assert.Equal(LineState.Received, order.Lines[0].State);
-    }
 }

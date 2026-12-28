@@ -125,19 +125,6 @@ public sealed partial class ColonyWorld
         }
     }
 
-    private void MigrateOrders()
-    {
-        foreach (var p in State.Projects.Where(p => p.SteelRequired > 0))
-        {
-            p.Order = new SteelOrder();
-            foreach (var s in State.Shipments.Where(s => s.BuyerKind == BuyerKind.Project && s.BuyerId == p.Id))
-            {
-                p.Order.Lines.Add(new SteelLine { State = LineState.Shipped, Grams = s.Grams, ShipmentId = s.Id, ArrivalHour = s.ArriveHour });
-                s.OrderLine = p.Order.Lines.Count;
-            }
-        }
-    }
-
     private void CheckOrders()
     {
         foreach (var p in State.Projects.Where(p => p.SteelRequired > 0))

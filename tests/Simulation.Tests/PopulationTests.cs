@@ -216,25 +216,6 @@ public sealed class PopulationTests
     }
 
     [Fact]
-    public void SavesOfVersionTenGetAgesFamiliesAndHomes()
-    {
-        var world = ColonyWorlds.New();
-        Days(world, 3);
-        var node = JsonNode.Parse(world.ExportJson())!.AsObject();
-        node["SchemaVersion"] = 10;
-        foreach (var gone in new[] { "Policies", "PolicyHour", "Situations", "CapitalFrozenUntil", "CleanUntil", "CorruptionYesterday" }) Assert.True(node.Remove(gone), gone);
-        foreach (var city in node["Cities"]!.AsArray())
-            foreach (var gone in new[] { "Children", "Elders", "LifeCarry", "Families", "Mood", "Memory", "AngryDays", "NextSituation", "Vitals", "StateHomes", "PrivateHomes", "RentPerDay",
-                "SkillPermille", "HealthPermille", "OrderPermille", "Teachers", "Medics", "Police" }) Assert.True(city!.AsObject().Remove(gone), gone);
-        var restored = ColonyWorld.Restore(ColonyWorlds.Config with { NaturalLandscape = false }, node.Deserialize<ColonyState>(ColonyWorld.SaveOptions())!);
-        Assert.Equal(ColonyState.CurrentSchemaVersion, restored.State.SchemaVersion);
-        Assert.Equal(world.Capital.Population, restored.Capital.Population);
-        CheckPeople(restored);
-        Days(restored, 10);
-        CheckPeople(restored);
-    }
-
-    [Fact]
     public async Task TheHostPausesWhenSomethingNewNeedsADecision()
     {
         using var host = new ColonyHost(ColonyWorlds.Config with { NaturalLandscape = false });

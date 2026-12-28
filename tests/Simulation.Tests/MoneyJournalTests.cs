@@ -154,51 +154,6 @@ public sealed class MoneyJournalTests
     }
 
     /// <summary>The same world written the way version 3 wrote it: no money journal.</summary>
-    private static ColonyState AsVersion3(ColonyWorld world)
-    {
-        var node = JsonNode.Parse(world.ExportJson())!.AsObject();
-        node["SchemaVersion"] = 3;
-        foreach (var field in new[] { "JournalToday", "Journal", "JournalBase", "DayOpening" }) node.Remove(field);
-        return System.Text.Json.JsonSerializer.Deserialize<ColonyState>(node.ToJsonString(), ColonyWorld.SaveOptions())!;
-    }
-
-    [Fact]
-    public void VersionThreeSavesStartAnEmptyJournal()
-    {
-        var world = ColonyWorlds.New();
-        ColonyWorlds.Run(world, 3 * 24 + 7);
-        var restored = ColonyWorld.Restore(world.Config, AsVersion3(world));
-        Assert.Equal(ColonyState.CurrentSchemaVersion, restored.State.SchemaVersion);
-        Assert.Empty(restored.State.Journal);
-        Assert.Null(restored.Finance().Yesterday);
-        ColonyWorlds.Run(restored, 24);
-        var day = Assert.Single(restored.State.Journal);
-        Assert.Equal(restored.Finance().Yesterday!.Sectors.Select(s => s.Opening), restored.State.JournalBase);
-        Assert.NotEmpty(day.Lines);
-    }
-
-    [Fact]
-    public async Task HostLoadsASaveOfVersionThree()
-    {
-        string path = Path.Combine(Path.GetTempPath(), $"ultfront-colony-{Guid.NewGuid():N}.json");
-        try
-        {
-            var world = ColonyWorlds.New();
-            ColonyWorlds.Run(world, 30);
-            new SaveStore<ColonyState>(new SaveVersions(2, "colony-3", "colony-config-3"), options: ColonyWorld.SaveOptions()).Save(path, AsVersion3(world));
-            using var host = new Ultfront.Simulation.Application.ColonyHost(ColonyWorlds.Config);
-            await host.LoadAsync(path);
-            Assert.Equal(30, host.Latest.World.Hour);
-            Assert.Null(host.Latest.World.Finance.Yesterday);
-            await host.SaveAsync(path);
-            await host.LoadAsync(path);
-            Assert.Equal(30, host.Latest.World.Hour);
-        }
-        finally
-        {
-            foreach (var suffix in new[] { "", ".bak", ".old" }) File.Delete(path + suffix);
-        }
-    }
 
     [Fact]
     public void JournalLengthIsValidated()

@@ -117,18 +117,4 @@ public sealed class ResidentMarketTests
         world.CheckInvariants();
         world.CheckAccountingHistory();
     }
-
-    [Fact]
-    public void VersionSevenSavesReceiveMarketState()
-    {
-        var world = ColonyWorlds.New();
-        ColonyWorlds.Run(world, 30);
-        var node = JsonNode.Parse(world.ExportJson())!.AsObject();
-        node["SchemaVersion"] = 7;
-        foreach (string field in new[] { "Shortage", "GalacticPressure", "Emitted" }) node.Remove(field);
-        var restored = ColonyWorld.Restore(world.Config, JsonSerializer.Deserialize<ColonyState>(node.ToJsonString(), ColonyWorld.SaveOptions())!);
-        Assert.Equal(ColonyState.CurrentSchemaVersion, restored.State.SchemaVersion);
-        Assert.Equal(world.State.MarketPrice, restored.State.MarketPrice);
-        ColonyWorlds.Run(restored, 48);
-    }
 }

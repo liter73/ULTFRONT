@@ -112,37 +112,4 @@ public sealed class ServiceTests
         Assert.False(world.BuildEnterprise("shop", world.Capital.Position).Ok);
         Assert.Empty(world.State.Projects);
     }
-
-    [Fact]
-    public void SavesWithoutServicesAreExtendedAndKeepWorking()
-    {
-        var world = ColonyWorlds.New();
-        world.AdvanceHours(5);
-        var state = JsonSerializer.Deserialize<ColonyState>(world.ExportJson(), ColonyWorld.SaveOptions())!;
-        int old = world.Config.Goods.Length - Services(world).Length;
-        long[] Cut(long[] a) => a.Take(old).ToArray();
-        state.SchemaVersion = 8;
-        state.GoodIds = state.GoodIds.Take(old).ToArray();
-        state.MarketPrice = Cut(state.MarketPrice); state.Shortage = Cut(state.Shortage); state.GalacticPressure = Cut(state.GalacticPressure);
-        state.TradedToday = Cut(state.TradedToday); state.TradedValueToday = Cut(state.TradedValueToday); state.TradedYesterday = Cut(state.TradedYesterday);
-        state.ImportedToday = Cut(state.ImportedToday); state.ImportedYesterday = Cut(state.ImportedYesterday); state.Spoiled = Cut(state.Spoiled);
-        state.ExternalInflow = Cut(state.ExternalInflow); state.Consumed = Cut(state.Consumed); state.Produced = Cut(state.Produced);
-        foreach (var c in state.Cities)
-        {
-            c.Stock = Cut(c.Stock); c.InTransit = Cut(c.InTransit); c.Planned = Cut(c.Planned);
-            c.RequiredToday = Cut(c.RequiredToday); c.ConsumedToday = Cut(c.ConsumedToday); c.RequiredYesterday = Cut(c.RequiredYesterday);
-            c.ConsumedYesterday = Cut(c.ConsumedYesterday); c.LastPrice = Cut(c.LastPrice);
-        }
-        foreach (var e in state.Enterprises)
-        {
-            e.Stock = Cut(e.Stock); e.InTransit = Cut(e.InTransit); e.Price = Cut(e.Price);
-            e.LastInputPrice = Cut(e.LastInputPrice); e.UnmetToday = Cut(e.UnmetToday); e.UnmetYesterday = Cut(e.UnmetYesterday);
-        }
-        var restored = ColonyWorld.Restore(ColonyWorlds.Config, state);
-        Assert.Equal(ColonyState.CurrentSchemaVersion, restored.State.SchemaVersion);
-        restored.AdvanceHours(24 * 30);
-        Assert.NotEmpty(Firms(restored));
-        restored.CheckInvariants();
-        restored.CheckAccountingHistory();
-    }
 }

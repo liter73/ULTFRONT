@@ -21,19 +21,12 @@ public sealed class ColonyHost : IDisposable
     private const int MaxHoursPerTick = 64;
     private const int CheckpointHours = 5 * ColonyWorld.HoursPerDay;
     private const int SaveFormat = 2;
-    private const string SaveModel = "colony-14", SaveContent = "colony-config-14";
-    /// <summary>Saves of models 2–12 still load; the world migrates accounting and inventories on restore.</summary>
-    private static readonly SaveVersions[] Previous = [new(2, "colony-2", "colony-config-2"), new(2, "colony-3", "colony-config-3"),
-        new(2, "colony-4", "colony-config-4"), new(2, "colony-5", "colony-config-5"), new(2, "colony-6", "colony-config-6"),
-        new(2, "colony-7", "colony-config-7"), new(2, "colony-8", "colony-config-8"), new(2, "colony-9", "colony-config-9"), new(2, "colony-10", "colony-config-10"),
-        new(2, "colony-11", "colony-config-11"), new(2, "colony-12", "colony-config-12"),
-        new(2, "colony-13", "colony-config-13")];
+    private const string SaveModel = "colony-15", SaveContent = "colony-config-15";
     private readonly BlockingCollection<Action> mailbox = new(1024);
     private readonly Thread worker;
     private readonly object lifecycle = new();
     private readonly ColonyConfig config;
     private readonly SaveStore<ColonyState> saves;
-    private readonly SaveStore<ColonyState>[] previousSaves;
     private ColonyWorld world;
     private ColonyHostSnapshot latest;
     private int speed;
@@ -56,7 +49,6 @@ public sealed class ColonyHost : IDisposable
     {
         this.config = config;
         saves = new(new(SaveFormat, SaveModel, SaveContent), options: ColonyWorld.SaveOptions());
-        previousSaves = Previous.Select(v => new SaveStore<ColonyState>(v, options: ColonyWorld.SaveOptions())).ToArray();
         world = ColonyWorld.Create(config, seed);
         latest = new(world.Snapshot(), 0, null);
         worker = new(Run) { IsBackground = true, Name = "Colony single writer" };
@@ -217,28 +209,15 @@ public sealed class ColonyHost : IDisposable
     }
     /// <summary>Whether this version of the game understands the save.</summary>
     internal static bool CanRead(JsonElement root) =>
-        IsVersion(root, new(SaveFormat, SaveModel, SaveContent)) || Previous.Any(v => IsVersion(root, v));
+        IsVersion(root, new(SaveFormat, SaveModel, SaveContent));
     private static bool IsVersion(JsonElement root, SaveVersions v) =>
         root.TryGetProperty("formatVersion", out var format) && format.TryGetInt32(out int f) && f == v.FormatVersion &&
         root.TryGetProperty("modelVersion", out var model) && model.GetString() == v.ModelVersion &&
         root.TryGetProperty("contentVersion", out var content) && content.GetString() == v.ContentVersion;
 
-    /// <summary>Index of the earlier model version the file was saved in, or -1 (current version, or not a readable save).</summary>
-    private static int PreviousVersion(string path)
-    {
-        try
-        {
-            using var stream = System.IO.File.OpenRead(System.IO.Path.GetFullPath(path));
-            using var doc = JsonDocument.Parse(stream);
-            return Array.FindIndex(Previous, v => IsVersion(doc.RootElement, v));
-        }
-        catch (Exception e) when (e is JsonException or System.IO.IOException) { return -1; }
-    }
-
     public Task LoadAsync(string path) => Queue(() =>
     {
-        int previous = PreviousVersion(path);
-        var loaded = ColonyWorld.Restore(config, (previous >= 0 ? previousSaves[previous] : saves).Load(path));
+        var loaded = ColonyWorld.Restore(config, saves.Load(path));
         string? warning = WriteAutosave(System.IO.Path.GetFullPath(path)); // the game that is being left
         world = loaded; commanded = true; unsaved = false;
         speed = 0; debt = 0; lastSituation = 0; NewSituation(); Publish(warning); return true;

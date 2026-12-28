@@ -476,87 +476,21 @@ public sealed partial class ColonyWorld
         ArgumentNullException.ThrowIfNull(config);
         ArgumentNullException.ThrowIfNull(state);
         config.Validate();
-        if (state.SchemaVersion is < 2 or > ColonyState.CurrentSchemaVersion)
+        if (state.SchemaVersion != ColonyState.CurrentSchemaVersion)
             throw new ArgumentException("Unsupported colony save version.");
         if (state.Ledger is null || state.Ledger.Balances is null || state.DayOpening is null ||
             state.JournalToday is null || state.Journal is null || state.JournalBase is null ||
             state.JournalToday.Any(line => line is null) ||
             state.Journal.Any(day => day is null || day.Lines is null || day.Lines.Any(line => line is null) || day.SectorClosing is null))
             throw new ArgumentException("Missing accounting data in colony save.");
-        bool legacyAccounting = state.SchemaVersion < 6;
-        bool legacyInventory = state.SchemaVersion < 7;
-        bool legacy = state.SchemaVersion < 5;
-        if (!legacyAccounting && state.CatalogVersion != config.Catalog.Version)
-            throw new ArgumentException("Economic catalog version changed. A save migration is required.");
-        if (legacy)
-        {
-            if (state.GoodIds.Length == 0) state.GoodIds = ["coal","iron","oil","copper","gold","tungsten","food","steel","fuel","goods","luxury"];
-            static long Upgrade(long id) => id switch
-            {
-                >= 3_000_000 => Ledger.ProjectAccount(id - 3_000_000),
-                >= 2_000_000 => Ledger.EnterpriseAccount(id - 2_000_000),
-                >= 1_000_000 => Ledger.CityAccount(id - 1_000_000),
-                _ => id
-            };
-            state.Ledger.Balances = new(state.Ledger.Balances.ToDictionary(x => Upgrade(x.Key), x => x.Value));
-            state.DayOpening = new(state.DayOpening.ToDictionary(x => Upgrade(x.Key), x => x.Value));
-            static JournalLine UpgradeLine(JournalLine line) => line with { From = Upgrade(line.From), To = Upgrade(line.To) };
-            state.JournalToday = state.JournalToday.Select(UpgradeLine).ToList();
-            state.Journal = state.Journal.Select(day => day with { Lines = day.Lines.Select(UpgradeLine).ToArray() }).ToList();
-        }
-        if (state.SchemaVersion < 8 && state.GoodIds is not null)
-        {
-            state.Shortage = new long[state.GoodIds.Length];
-            state.GalacticPressure = new long[state.GoodIds.Length];
-        }
-        if (state.SchemaVersion < 9) ExpandGoods(config, state);
-        // Before version 10 neighbours bought nothing but steel.
-        if (state.SchemaVersion < 10)
-            foreach (var neighbor in state.Neighbors)
-            {
-                neighbor.Imported = new long[config.Goods.Length];
-                neighbor.Imported[config.GoodIndex("steel")] = checked(neighbor.ImportedKg * 1000);
-            }
-        // Weather of the former climate model cannot be continued: the settled climate of the same season replaces it.
-        if (state.SchemaVersion < 12) state.Environment = null;
-        // A law added since: the directors' right to invest starts at its usual setting.
-        if (state.SchemaVersion is >= 11 and < 13 && state.Policies.Length == config.Population.Policies.Length - 1)
-        {
-            state.Policies = [.. state.Policies, config.Population.Policies[^1].Default];
-            state.PolicyHour = [.. state.PolicyHour, -1];
-        }
-        // Builders used to be paid in full on the first day, so nothing of the work cost is left on these sites.
-        if (state.SchemaVersion < 13)
-            foreach (var p in state.Projects)
-                p.HoursTotal = Math.Max(p.HoursLeft, p.Kind switch
-                {
-                    ProjectKind.Enterprise or ProjectKind.Upgrade => config.EnterpriseTypeById(p.Type).BuildHours,
-                    ProjectKind.City => config.City.FoundBuildHours,
-                    ProjectKind.Housing => config.Population.Housing.BuildHours,
-                    _ => p.HoursLeft
-                });
-        foreach (var e in state.Enterprises)
-        {
-            if (e.SoldToday.Length == 0) e.SoldToday = new long[config.Goods.Length];
-            if (e.Orders.Length == 0) e.Orders = new long[config.Goods.Length];
-            if (e.UsualSales.Length == 0) e.UsualSales = new long[config.Goods.Length];
-        }
+        if (state.CatalogVersion != config.Catalog.Version) throw new ArgumentException("Economic catalog mismatch.");
         if (state.GoodIds == null || !state.GoodIds.SequenceEqual(config.Goods.Select(g => g.Id)))
-            throw new ArgumentException("Состав или порядок товаров изменился. Нужна миграция сохранения.");
+            throw new ArgumentException("Состав или порядок товаров изменился. Начните новую партию.");
         var world = new ColonyWorld(config, state);
-        bool legacyPopulation = state.SchemaVersion < 11;
-        if (legacyPopulation) world.MigratePopulation();
-        if (legacy && state.Regions.Count == 0)
-        {
-            foreach(var c in state.Cities) world.NewRegion(c);
-            world.InitNeighbors();
-        }
         if (state.Regions.Select(r => r.Id).Distinct().Count() != state.Regions.Count ||
             state.Cities.Any(c => state.Regions.All(r => r.Id != c.RegionId)) ||
             state.Regions.Any(r => r.Id <= 0 || !Enum.IsDefined(r.Priority) || r.DailyAid is < 0 or > 1000 ||
                 state.Cities.All(c => c.RegionId != r.Id))) throw new ArgumentException("Повреждены сведения о регионах.");
-        if (state.SchemaVersion == 2) world.MigrateFrom2();
-        if (state.SchemaVersion == 3) world.MigrateFrom3();
         var so = config.Society;
         int width = CategoryCount * SourceCount;
         int n = config.Goods.Length;
@@ -573,30 +507,10 @@ public sealed partial class ColonyWorld
             state.JournalBase.Length != SectorCount || state.Journal.Count > config.Finance.JournalDays ||
             state.Journal.Any(d => d is null || d.Lines is null || d.SectorClosing is null || d.SectorClosing.Length != SectorCount))
             throw new ArgumentException("Colony save does not match the current config.");
-        if (legacyAccounting) world.MigrateAccounting();
-        if (legacyInventory) world.MigrateInventory();
-        if (legacyPopulation) foreach (var city in state.Cities) world.Regroup(city);
-        // Sales were not recorded: what the staff at hand can make is the best guess.
-        if (state.SchemaVersion < 13)
-            foreach (var e in state.Enterprises) if (!world.InCity(e)) world.ExpectSales(e, e.Workers, world.Capacity(e));
-        if (state.SchemaVersion < 14) world.MigrateOrders();
-        state.SchemaVersion = ColonyState.CurrentSchemaVersion;
         world.CheckInvariants();
         world.CheckAccountingHistory();
         world.routes.Clear();
         return world;
-    }
-
-    /// <summary>Saves before version 11 knew only the number of residents: ages, homes, families and moods start from the usual values.</summary>
-    private void MigratePopulation()
-    {
-        InitPolicies();
-        State.Situations = [];
-        foreach (var city in State.Cities)
-        {
-            var (children, elders) = SettledAges(city.Population);
-            InitPopulation(city, children, elders);
-        }
     }
 
     private bool PopulationFits()
@@ -609,25 +523,5 @@ public sealed partial class ColonyWorld
                 c.AngryDays?.Length == CategoryCount && c.NextSituation?.Length == SituationKinds && c.Vitals is not null && c.Families?.Length == FamilyCount &&
                 c.Families.All(f => f.Stock?.Length == n && f.Ordered?.Length == n && f.Planned?.Length == n && f.ConsumeCarry?.Length == n &&
                     f.RequiredToday?.Length == n && f.ConsumedToday?.Length == n));
-    }
-
-    /// <summary>
-    /// Saves of version 2 had no social groups: they are formed from the saved population and jobs. Workers present at the
-    /// time of the save count as stable; the day's household income so far counts as labor income; history starts now.
-    /// </summary>
-    private void MigrateFrom2()
-    {
-        State.StateIncomeLog = new long[Config.Society.InfluenceWindowDays];
-        foreach (var city in State.Cities)
-        {
-            InitSociety(city);
-            AllocateLabor(city);
-            city.StableWorkers += Recent(city);
-            Array.Clear(city.RecentByDay);
-            Attribute(city, IncomeSource.Labor, city.IncomeToday);
-        }
-        State.HiredToday = 0;
-        State.SchemaVersion = 3;
-        Log("Сохранение старой версии: группы населения сформированы заново, история общества начинается с этого дня.");
     }
 }

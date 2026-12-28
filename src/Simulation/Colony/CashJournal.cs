@@ -155,21 +155,6 @@ public sealed partial class ColonyWorld
         else balances[account] = amount;
     }
 
-    /// <summary>Older saves retained daily totals only. Reconstruct their opening checkpoint from known balances.</summary>
-    private void MigrateAccounting()
-    {
-        var opening = BalanceCheckpoint(State.DayOpening);
-        for (int i = State.Journal.Count - 1; i >= 0; i--)
-        {
-            ValidateLines(State.Journal[i].Lines);
-            opening = ApplyAggregates(opening, State.Journal[i].Lines, reverse: true);
-        }
-        State.OpenJournalDay = checked(Hour / HoursPerDay + 1);
-        State.JournalAccountBase = opening;
-        State.PaymentHistory = new CashHistory { StartHour = Hour, Opening = BalanceCheckpoint(State.Ledger.Balances) };
-        State.CatalogVersion = Config.Catalog.Version;
-    }
-
     /// <summary>Checks retained history from its opening checkpoints up to the live cash ledger.</summary>
     public void CheckAccountingHistory()
     {

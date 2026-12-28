@@ -97,34 +97,4 @@ public sealed class ProductionPhaseTests
         Assert.True(mine.MaintenanceYesterday > 0);
         world.CheckInvariants();
     }
-
-    [Fact]
-    public void VersionSixInventoryExpandsByStableIdWithoutLosingOldGoods()
-    {
-        var world = ColonyWorlds.New();
-        ColonyWorlds.Run(world, 5);
-        var node = JsonNode.Parse(world.ExportJson())!.AsObject();
-        node["SchemaVersion"] = 6;
-        static void Trim(JsonObject obj, params string[] fields)
-        {
-            foreach (string field in fields)
-            {
-                var array = obj[field]!.AsArray();
-                while (array.Count > 11) array.RemoveAt(array.Count - 1);
-            }
-        }
-        Trim(node, "GoodIds", "MarketPrice", "TradedToday", "TradedValueToday", "TradedYesterday",
-            "ImportedToday", "ImportedYesterday", "ExternalInflow", "Consumed", "Produced");
-        foreach (var city in node["Cities"]!.AsArray())
-            Trim(city!.AsObject(), "Stock", "InTransit", "Planned", "RequiredToday",
-                "ConsumedToday", "RequiredYesterday", "ConsumedYesterday", "LastPrice");
-        foreach (var enterprise in node["Enterprises"]!.AsArray())
-            Trim(enterprise!.AsObject(), "Stock", "InTransit", "Price", "LastInputPrice", "UnmetToday", "UnmetYesterday");
-        var restored = ColonyWorld.Restore(world.Config, JsonSerializer.Deserialize<ColonyState>(node.ToJsonString(), ColonyWorld.SaveOptions())!);
-        Assert.Equal(20, restored.Capital.Stock.Length);
-        Assert.Equal(world.Capital.Stock.Take(11), restored.Capital.Stock.Take(11));
-        Assert.Equal(world.State.Ledger.Balances.ToArray(), restored.State.Ledger.Balances.ToArray());
-        restored.CheckInvariants();
-        restored.CheckAccountingHistory();
-    }
 }

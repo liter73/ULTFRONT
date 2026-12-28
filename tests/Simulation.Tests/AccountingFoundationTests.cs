@@ -163,49 +163,6 @@ public sealed class AccountingFoundationTests
     }
 
     [Fact]
-    public async Task VersionFiveSaveKeepsBalancesAndStartsExactHistoryAtLoad()
-    {
-        var world = ColonyWorlds.New();
-        ColonyWorlds.Run(world, 3 * 24 + 5);
-        var node = JsonNode.Parse(world.ExportJson())!.AsObject();
-        node["SchemaVersion"] = 5;
-        foreach (string field in new[] { "CatalogVersion", "JournalAccountBase", "OpenJournalDay", "PaymentHistory" })
-            node.Remove(field);
-        var legacy = JsonSerializer.Deserialize<ColonyState>(node.ToJsonString(), ColonyWorld.SaveOptions())!;
-        var restored = ColonyWorld.Restore(world.Config, legacy);
-        Assert.Equal(ColonyState.CurrentSchemaVersion, restored.State.SchemaVersion);
-        Assert.Equal(world.State.Ledger.Balances.ToArray(), restored.State.Ledger.Balances.ToArray());
-        Assert.Equal(world.State.Journal.Count, restored.State.Journal.Count);
-        Assert.Equal(world.State.Journal[^1].Lines, restored.State.Journal[^1].Lines);
-        Assert.Empty(restored.State.PaymentHistory!.Entries);
-        Assert.Equal(world.Hour, restored.State.PaymentHistory.StartHour);
-        restored.CheckAccountingHistory();
-        ColonyWorlds.Run(restored, 24);
-        Assert.NotEmpty(restored.State.PaymentHistory.Entries);
-        Assert.Equal(1, restored.State.PaymentHistory.Entries.Peek().Id);
-        restored.CheckAccountingHistory();
-
-        string path = Path.Combine(Path.GetTempPath(), $"ultfront-accounting-{Guid.NewGuid():N}.json");
-        try
-        {
-            var old = JsonSerializer.Deserialize<ColonyState>(node.ToJsonString(), ColonyWorld.SaveOptions())!;
-            var store = new SaveStore<ColonyState>(new SaveVersions(2, "colony-5", "colony-config-5"), options: ColonyWorld.SaveOptions());
-            store.Save(path, old);
-            using var host = new Ultfront.Simulation.Application.ColonyHost(world.Config);
-            await host.LoadAsync(path);
-            Assert.Equal(world.Hour, host.Latest.World.Hour);
-            await host.SaveAsync(path);
-            await host.LoadAsync(path);
-            Assert.Equal(world.Hour, host.Latest.World.Hour);
-            Assert.True(File.Exists(path + ".old"));
-        }
-        finally
-        {
-            foreach (string suffix in new[] { "", ".bak", ".old" }) File.Delete(path + suffix);
-        }
-    }
-
-    [Fact]
     public void OffsettingNegativeStockCannotHideBehindTheGlobalMassSum()
     {
         var world = ColonyWorlds.New();

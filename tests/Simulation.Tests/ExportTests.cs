@@ -72,19 +72,4 @@ public sealed class ExportTests
         Assert.Equal(0, Coal(false));
         Assert.True(Coal(true) > 0);
     }
-
-    [Fact]
-    public void OlderSavesCountEarlierDeliveriesAsSteel()
-    {
-        var world = ColonyWorlds.New();
-        world.AdvanceHours(5);
-        var state = JsonSerializer.Deserialize<ColonyState>(world.ExportJson(), ColonyWorld.SaveOptions())!;
-        state.SchemaVersion = 9;
-        state.Neighbors[0].ImportedKg = 1234;
-        foreach (var n in state.Neighbors) n.Imported = [];
-        var restored = ColonyWorld.Restore(ColonyWorlds.Config, state);
-        Assert.Equal(1_234_000, restored.State.Neighbors[0].Imported[ColonyWorlds.Good(restored, "steel")]);
-        restored.AdvanceHours(48);
-        restored.CheckInvariants();
-    }
 }

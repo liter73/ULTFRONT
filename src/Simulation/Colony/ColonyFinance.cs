@@ -162,17 +162,6 @@ public sealed partial class ColonyWorld
         financeView = null;
     }
 
-    /// <summary>Saves of version 3 had no journal: it starts from the money each account holds at load.</summary>
-    private void MigrateFrom3()
-    {
-        State.JournalToday = [];
-        State.Journal = [];
-        State.JournalBase = SectorBalances();
-        State.DayOpening = new SortedDictionary<long, long>(State.Ledger.Balances);
-        State.SchemaVersion = 4;
-        Log("Сохранение старой версии: журнал денег начинается с этого дня.");
-    }
-
     /// <summary>Sector reports for the last closed day and for the whole kept journal.</summary>
     public FinanceView Finance()
     {

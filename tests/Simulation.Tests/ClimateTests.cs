@@ -123,26 +123,4 @@ public class ClimateTests
         Assert.All(world.State.Enterprises, e => Assert.False(world.Terrain.At(e.Position,world.State.Environment!).Water,e.Type));
         Assert.All(world.State.Enterprises, e => Assert.InRange(world.DistanceKm(e.Position,world.Capital.Position),0,110));
     }
-
-    [Fact]
-    public void SavesOfVersionElevenGetTheSettledClimate()
-    {
-        var world = ColonyWorlds.New();
-        world.AdvanceHours(48);
-        var node = JsonNode.Parse(world.ExportJson())!.AsObject();
-        node["SchemaVersion"] = 11;
-        foreach (var gone in new[] { "AbsorbedWm2", "EmittedWm2" }) Assert.True(node["Environment"]!.AsObject().Remove(gone), gone);
-        foreach (var column in node["Environment"]!["Columns"]!.AsArray())
-        {
-            foreach (var gone in new[] { "Ground", "Soil", "Snow", "Aquifer", "Ice" }) Assert.True(column!.AsObject().Remove(gone), gone);
-            column!["Air"] = -40;column["DeepEast"] = .1;column["DeepNorth"] = .2;
-        }
-        var restored = ColonyWorld.Restore(world.Config, node.Deserialize<ColonyState>(ColonyWorld.SaveOptions())!);
-        Assert.Equal(ColonyState.CurrentSchemaVersion, restored.State.SchemaVersion);
-        Assert.InRange(restored.State.Environment!.Columns.Average(c => c.Air), 5, 25);
-        Assert.Equal(world.Capital.Population, restored.Capital.Population);
-        Assert.DoesNotContain("DeepEast", restored.ExportJson());
-        restored.AdvanceHours(48);
-        Assert.Equal(world.Hour + 48, restored.Hour);
-    }
 }
