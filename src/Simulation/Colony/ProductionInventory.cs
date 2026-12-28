@@ -117,6 +117,7 @@ public sealed partial class ColonyWorld
         }
         foreach (var c in State.Cities) Check(c.Lots, c.Stock);
         foreach (var e in State.Enterprises) Check(e.Lots, e.Stock);
+        if (State.Fleet is { } depot) Check(depot.Lots, depot.Stock);
         foreach (var p in State.Projects) { var total = Goods(); total[steel] = p.SteelDelivered; Check(p.Lots, total); }
         foreach (var p in State.Projects)
             if (p.Order is { } order)

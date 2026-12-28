@@ -13,7 +13,7 @@ public enum MoneyReason
     Endowment, ColonistSavings, Sale, Import, Haulage, Wages, IncomeTax, ProfitTax, StateProfit, OwnerIncome, CapitalIncome,
     PublicSpending, LeaderSalary, Subsidy, CapitalInjection, LandSale, ConstructionWork, ColonyFounding, ConstructionReserve,
     ConstructionTopUp, ConstructionRefund, WorkingCapital, RegionalAid, Export, UnemploymentBenefit, Emission,
-    Rent, PublicSalary, SpecialGrant, Corruption, MigrantSavings, CapitalFlight, Medicine
+    Rent, PublicSalary, SpecialGrant, Corruption, MigrantSavings, CapitalFlight, Medicine, VehiclePurchase
 }
 
 /// <summary>All transfers of one day between two accounts for one reason and good, summed (money in milli-credits, goods in grams).</summary>
@@ -113,6 +113,7 @@ public sealed partial class ColonyWorld
         Ledger.Galaxy => MoneySector.Galaxy,
         Ledger.Treasury => MoneySector.Government,
         Ledger.Investors => MoneySector.PrivateCapital,
+        Ledger.Carrier when State.Fleet is not null => MoneySector.StateEnterprises,
         _ when Ledger.Kind(account) == 2 => OwnerSector(ProjectOwner(Ledger.Entity(account))),
         _ when Ledger.Kind(account) == 1 => (State.Enterprises.FirstOrDefault(e => e.Id == Ledger.Entity(account)) ??
             throw new InvalidOperationException($"Unknown enterprise account {account}.")).Owner == Owner.State

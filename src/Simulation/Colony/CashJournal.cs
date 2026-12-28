@@ -45,6 +45,7 @@ public sealed partial class ColonyWorld
             Ledger.Galaxy => sector == MoneySector.Galaxy,
             Ledger.Treasury => sector == MoneySector.Government,
             Ledger.Investors => sector == MoneySector.PrivateCapital,
+            Ledger.Carrier => sector == MoneySector.StateEnterprises,
             _ when Ledger.Kind(account) == 0 => sector == MoneySector.Households,
             _ when Ledger.Kind(account) == 1 => sector is MoneySector.StateEnterprises or MoneySector.PrivateEnterprises,
             _ when Ledger.Kind(account) == 2 => sector is MoneySector.Government or MoneySector.PrivateCapital,

@@ -276,6 +276,7 @@ public partial class ColonyView : Control
         MoneyReason.MigrantSavings => "сбережения уехавших",
         MoneyReason.CapitalFlight => "вывоз капитала",
         MoneyReason.Medicine => "лекарства",
+        MoneyReason.VehiclePurchase => "покупка грузовика",
         MoneyReason.WorkingCapital => "оборотные средства нового предприятия",
         _ => "резерв стройки"
     };
@@ -390,6 +391,7 @@ public partial class ColonyView : Control
                 Ledger.Galaxy => "Внешний мир",
                 Ledger.Treasury => "Казна",
                 Ledger.Investors => "Частный капитал",
+                Ledger.Carrier => "Строительное депо",
                 _ when Ledger.Kind(account) == 0 => snapshot.Cities.FirstOrDefault(c => c.Id == id) is { } city
                     ? $"Жители «{city.Name}» #{id}" : $"Жители #{id}",
                 _ when Ledger.Kind(account) == 1 => snapshot.Enterprises.FirstOrDefault(e => e.Id == id) is { } enterprise
@@ -577,6 +579,7 @@ public partial class ColonyView : Control
                 "\n\nЖители сами покупают товары у предприятий, выбирая самое дешёвое предложение с учётом доставки.";
         });
         AddCitizensTab(id);
+        if (Latest.World.Cities[0].Id == id) BuildDepotTab();
         var overview = _selectionTabs.GetChild<ScrollContainer>(0).GetChild<VBoxContainer>(0);
         overview.AddChild(MakeButton("Управление регионом",()=>{SetLayer(2); Select(ColonyPick.Area,id);}));
         _cityEnterprises = Tab("Предприятия", s => s.Cities.Any(c => c.Id == id)

@@ -78,6 +78,90 @@ public sealed class SupplyTests
     }
 
     [Fact]
+    public void OneTruckIsBusyUntilItsEmptyReturnAndHaulageIsPaidOnce()
+    {
+        var w = ColonyWorlds.New(7);
+        var a = Site(w);
+        var b = Site(w, 3);
+        a.SteelRequired = b.SteelRequired = 5_000_000;
+        Stock(w, 12_000_000);
+        Assert.True(w.BuyTruck().Ok);
+        ColonyWorlds.Run(w, 1);
+        var depot = w.State.Fleet!;
+        var t = Assert.Single(depot.Trips);
+        var first = t.ProjectId == a.Id ? a : b;
+        var second = t.ProjectId == a.Id ? b : a;
+        Assert.Equal(SupplyWait.Truck, second.Order!.Wait);
+        Assert.Equal(0, first.SteelInTransit);
+        ColonyWorlds.Run(w, (int)(t.Depart - w.Hour));
+        var line = Assert.Single(first.Order!.Lines);
+        Assert.Equal(5_000_000, first.SteelInTransit);
+        var payment = Assert.Single(w.State.PaymentHistory!.Entries, x =>
+            x.From == Ledger.ProjectAccount(first.Id) && x.Reason == MoneyReason.Haulage);
+        Assert.Equal(Ledger.Carrier, payment.To);
+        Assert.Equal(line.Fee, payment.Amount);
+        var copy = Reload(w);
+        ColonyWorlds.Run(w, (int)(t.Arrival - w.Hour));
+        Assert.Equal(5_000_000, first.SteelDelivered);
+        Assert.Empty(second.Order.Lines);
+        long atDelivery = depot.UsedFuel;
+        ColonyWorlds.Run(w, (int)(t.Free - w.Hour));
+        Assert.True(depot.UsedFuel > atDelivery);
+        Assert.Equal(second.Id, Assert.Single(depot.Trips).ProjectId);
+        ColonyWorlds.Run(copy, (int)(w.Hour - copy.Hour));
+        Assert.Equal(w.StateHash(), copy.StateHash());
+    }
+
+    [Fact]
+    public void EmptyDepotWaitsForPhysicalRefillAndCanCancelPickup()
+    {
+        var w = ColonyWorlds.New(7);
+        var p = Site(w);
+        Stock(w, 10_000_000);
+        Assert.True(w.BuyTruck().Ok);
+        var depot = w.State.Fleet!;
+        int fuel = w.Config.GoodIndex("fuel");
+        long stock = depot.Stock[fuel];
+        w.TakeStock(depot.Stock, depot.Lots, fuel, stock);
+        w.State.Consumed[fuel] += stock;
+        ColonyWorlds.Run(w, 2);
+        Assert.Equal(SupplyWait.Fuel, p.Order!.Wait);
+        Assert.Empty(depot.Trips);
+        Assert.True(w.ImportDepotFuel().Ok);
+        Assert.False(w.ImportDepotFuel().Ok);
+        ColonyWorlds.Run(w, w.Config.Galactic.DeliveryHours);
+        Assert.Empty(depot.Trips);
+        Assert.Equal(stock, depot.InTransit);
+        ColonyWorlds.Run(w, 1);
+        var t = Assert.Single(depot.Trips);
+        Assert.Equal(0, depot.InTransit);
+        Assert.True(w.CancelProject(p.Id).Ok);
+        Assert.True(t.Aborted);
+        Assert.Equal(0, p.SteelInTransit);
+        ColonyWorlds.Run(w, (int)(t.Free - w.Hour + 1));
+        Assert.Empty(depot.Trips);
+        Assert.Equal(t.EmptyFuel * 2, depot.UsedFuel);
+    }
+
+    [Fact]
+    public void RealMillCanSupplyANewCityUsingOnlyOneTruck()
+    {
+        var w = ColonyWorlds.New(7);
+        var p = Site(w);
+        Assert.True(w.BuyTruck().Ok);
+        for (int h = 0; h < 720 && w.State.Cities.Count == 1; h++)
+        {
+            if (p.Order!.Wait == SupplyWait.Fuel && w.State.Fleet!.InTransit == 0)
+                Assert.True(w.ImportDepotFuel().Ok);
+            ColonyWorlds.Run(w, 1);
+        }
+        Assert.Equal(2, w.State.Cities.Count);
+        Assert.All(p.Order!.Lines.Where(l => l.State == LineState.Received), l => Assert.True(l.TripId > 0));
+        Assert.True(w.State.Fleet!.UsedFuel > 0);
+        Assert.Equal(w.StateHash(), Reload(w).StateHash());
+    }
+
+    [Fact]
     public void Version13CargoGetsAnOrderButNoSecondInvoice()
     {
         var w = ColonyWorlds.New(7);

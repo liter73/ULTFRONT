@@ -449,6 +449,9 @@ public sealed partial class ColonyWorld
         HirePublicStaff(city);
         var priority = RegionOf(city).Priority;
         long available = city.LaborForce - city.Leaders - city.Owners - PublicStaff(city), left = available;
+        var fleet = city.Id == Capital.Id ? State.Fleet : null;
+        long onDuty = Math.Min(left, fleet?.Trips.Count ?? 0);
+        left -= onDuty;
         foreach (var e in State.Enterprises.Where(x => x.CityId == city.Id && !InCity(x)).OrderByDescending(x => Favored(x,priority)).ThenByDescending(x => x.Wage).ThenBy(x => x.Id))
         {
             bool depleted = e.Cell is int cell && Reserve(cell) == 0, overstocked = !depleted && StaffForSales(e) == 0;
@@ -458,6 +461,11 @@ public sealed partial class ColonyWorld
             if (overstocked) e.Status = EnterpriseStatus.Overstocked;
             else if (starved && !e.Suspended) e.Status = EnterpriseStatus.NoInputs;
             left -= e.Workers;
+        }
+        if (fleet != null)
+        {
+            fleet.Drivers = (int)Math.Min(left + onDuty, fleet.Trucks);
+            left -= fleet.Drivers - onDuty;
         }
         left -= ShareServiceStaff(city, left);
         SetEmployment(city, available - left);

@@ -70,6 +70,10 @@ public sealed partial class ColonyView
                         SupplyWait.Stock => "\nУ поставщиков нет свободной стали",
                         SupplyWait.Money => "\nНа закупку и доставку не хватает средств",
                         SupplyWait.Capacity => "\nОжидание свободной дороги",
+                        SupplyWait.Truck => "\nНет свободных машин",
+                        SupplyWait.Driver => "\nВ депо не хватает водителей",
+                        SupplyWait.Fuel => "\nВ депо не хватает топлива на рейс и возврат",
+                        SupplyWait.Loading => "\nПодача машины и погрузка",
                         _ => ""
                     };
                 }
@@ -89,6 +93,29 @@ public sealed partial class ColonyView
         });
         overview.AddChild(hold);
         overview.AddChild(GiveUpButton = CancelButton("стройку", s => Find(s) is { } p && CanGiveUp(p) ? p : null));
+        if (Find(Latest.World) is { Owner: SimOwner.State, Supply: not null }) BuildDepotTab();
+    }
+
+    private void BuildDepotTab()
+    {
+        var rules = Config.Transport.Fleet;
+        var column = Tab("Депо", s =>
+        {
+            var f = s.Fleet;
+            if (f.Trucks == 0)
+                return $"Сейчас сталь везут наёмные перевозчики. После покупки первой машины все государственные стройки перейдут на парк столицы. " +
+                    $"Для каждой машины нужен водитель. В комплекте {N(rules.FuelBatchKg)} кг топлива и {N(rules.WorkingCapital)} кр. на счёте депо.";
+            string next = f.FreeAt is long free ? $" · возврат через {free - s.Hour} ч" : "";
+            return $"Столица · занято {f.Busy} из {f.Trucks} машин{next}\nВодители {f.Drivers} · грузоподъёмность {N(rules.PayloadKg)} кг\n" +
+                $"Топливо {N(f.StockKg)} кг, из них на рейсы {N(f.CommittedKg)} кг\nПо пути в депо {N(f.IncomingKg)} кг · израсходовано {N(f.UsedKg)} кг\n" +
+                $"Счёт депо {Cr(f.Cash)}\nТопливо с местного НПЗ закупается автоматически. Внешняя поставка займёт {Config.Galactic.DeliveryHours + 1} ч.";
+        });
+        column.AddChild(Confirmed(s => $"Купить грузовик с топливом за {Cr(s.Fleet.PurchasePrice)}",
+            "Подтвердить покупку для парка столицы", () => Run(w => w.BuyTruck()),
+            "Покупка переводит все государственные стройки на собственный транспорт. Неотправленные брони пересчитываются."));
+        column.AddChild(Confirmed(s => s.Fleet.Trucks == 0 ? null : $"Импортировать {N(rules.FuelBatchKg)} кг за {Cr(s.Fleet.RefillPrice)}",
+            "Подтвердить заказ топлива", () => Run(w => w.ImportDepotFuel()),
+            "Платит депо. Недостающую сумму выделяет казна. Машина для получения в столице не нужна."));
     }
 
     /// <summary>For an enterprise panel: cancel the running expansion, or pull the whole enterprise down.</summary>

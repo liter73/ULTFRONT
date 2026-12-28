@@ -274,6 +274,11 @@ public sealed partial class ColonyWorld
 
     private void CollectBuyers(int g, List<Buyer> buyers, int leadHours)
     {
+        if (State.Fleet is { } depot && g == Fuel)
+        {
+            long need = Kg(Trucks.FuelBatchKg) * depot.Trucks - depot.Stock[g] - depot.InTransit;
+            if (need > 0) buyers.Add(DepotBuyer(need));
+        }
         foreach (var city in State.Cities)
             if (city.Planned[g] > 0)
                 buyers.Add(new Buyer { Kind = BuyerKind.City, Id = city.Id, Position = city.Position, Account = Ledger.CityAccount(city.Id), Demand = city.Planned[g],
@@ -327,15 +332,26 @@ public sealed partial class ColonyWorld
     private void Buy(int g, Buyer buyer, List<Seller> sellers, long? galactic)
     {
         var order = buyer.Site?.Order;
+        bool fleet = FleetOrder(buyer.Site);
         for (int round = 0; round < 6 && buyer.Demand > 0; round++)
         {
+            if (fleet && !order!.Hold)
+            {
+                var depot = State.Fleet!;
+                if (order.Pending.Any(l => l.TripId == 0)) return;
+                if (depot.Trips.Count >= depot.Drivers)
+                {
+                    order.Wait = depot.Drivers < depot.Trucks ? SupplyWait.Driver : SupplyWait.Truck;
+                    return;
+                }
+            }
             Seller? best = null; Route? bestRoute = null; double bestDelivered = double.MaxValue;
             foreach (var s in sellers)
             {
                 if (s.Stock(g) == 0 || s.Id == buyer.Exclude) continue;
-                if (order is not null && ((order.Hold && s.Leaving) ||
+                if (order is not null && (((order.Hold || fleet) && s.Leaving) ||
                     (s.Firm?.Lots ?? s.Site!.Lots).Any(l => l.GoodId == Config.Goods[g].Id && Expired(l, g)))) continue;
-                var route = Usable(RouteFor(s.Position, buyer.Position), s.Position, buyer.Position);
+                var route = fleet ? RouteFor(s.Position, buyer.Position) : Usable(RouteFor(s.Position, buyer.Position), s.Position, buyer.Position);
                 double delivered = s.Price(g) + route.CostPerKg;
                 if (delivered < bestDelivered) { best = s; bestRoute = route; bestDelivered = delivered; }
             }
@@ -355,6 +371,7 @@ public sealed partial class ColonyWorld
             bool fromGalaxy = galacticRoute is not null;
             long price = fromGalaxy ? galactic!.Value : best!.Price(g);
             long available = fromGalaxy ? long.MaxValue : best!.Stock(g);
+            if (fleet) available = Math.Min(available, Kg(Math.Min(Trucks.PayloadKg, Config.Transport.RoadCapacityKgPerHour)));
             if (buyer.Sponsor != 0)
             {
                 // Cost overruns of a construction site are covered by its owner while the owner can pay.
@@ -364,7 +381,7 @@ public sealed partial class ColonyWorld
             }
             long cash = State.Ledger.Balance(buyer.Account) - buyer.Reserved;
             long affordable = (long)Math.Floor(cash * 1000.0 / Math.Max(1e-9, bestDelivered));
-            long grams = Math.Min(Math.Min(buyer.Demand, available), Math.Min(affordable, RoadRoom(bestRoute,fromGalaxy)));
+            long grams = Math.Min(Math.Min(buyer.Demand, available), Math.Min(affordable, fleet ? long.MaxValue : RoadRoom(bestRoute,fromGalaxy)));
             long pay = 0, fee = 0;
             while (grams > 0)
             {
@@ -381,8 +398,9 @@ public sealed partial class ColonyWorld
             if (buyer.Site is { } site)
             {
                 line = ReserveSteel(site, best!, grams, price, pay, fee);
-                if (order!.Hold)
+                if (order!.Hold || fleet)
                 {
+                    if (fleet && !order.Hold) AssignTruck(site, line, best!, bestRoute);
                     buyer.Reserved += pay + fee;
                     buyer.Demand -= grams;
                     continue;
@@ -425,7 +443,9 @@ public sealed partial class ColonyWorld
             haulers = CityById(seller.CityId)!;
         }
         // Haulage is paid to the carriers living in the seller's city (the galaxy's cargo is hauled from the first colony).
-        if (buyer.Account != Ledger.CityAccount(haulers.Id))
+        if (line is { TripId: > 0 })
+            Pay(buyer.Account, Ledger.Carrier, fee, MoneyReason.Haulage, g, grams);
+        else if (buyer.Account != Ledger.CityAccount(haulers.Id))
         {
             Pay(buyer.Account, Ledger.CityAccount(haulers.Id), fee, MoneyReason.Haulage, g, grams);
             haulers.IncomeToday += fee;
@@ -437,6 +457,9 @@ public sealed partial class ColonyWorld
         long deliveredPerKg = (long)Math.Ceiling(price + route.CostPerKg);
         switch (buyer.Kind)
         {
+            case BuyerKind.Depot:
+                State.Fleet!.InTransit += grams;
+                break;
             case BuyerKind.City:
             {
                 var city = CityById(buyer.Id)!;
@@ -477,6 +500,11 @@ public sealed partial class ColonyWorld
             line.State = LineState.Shipped;
             line.Lots = [];
             line.ShipmentId = shipment.Id;
+            if (line.TripId != 0)
+            {
+                shipment.TripId = line.TripId;
+                State.Fleet!.Trips.Single(t => t.Id == line.TripId).ShipmentId = shipment.Id;
+            }
             line.ArrivalHour = shipment.ArriveHour;
             shipment.OrderLine = buyer.Site!.Order!.Lines.IndexOf(line) + 1;
         }
@@ -490,6 +518,11 @@ public sealed partial class ColonyWorld
             if (s.ArriveHour > State.Hour) continue;
             switch (s.BuyerKind)
             {
+                case BuyerKind.Depot:
+                    var depot = State.Fleet!;
+                    depot.InTransit -= s.Grams;
+                    foreach (var lot in s.Lots) AddStock(depot.Stock, depot.Lots, s.Good, lot);
+                    break;
                 case BuyerKind.Foreign:
                     State.Neighbors[(int)s.BuyerId].ImportedKg += s.Grams/1000;
                     State.Neighbors[(int)s.BuyerId].Imported[s.Good] += s.Grams;

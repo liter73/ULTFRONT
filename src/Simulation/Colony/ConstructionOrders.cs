@@ -5,7 +5,7 @@ using System.Text.Json.Serialization;
 
 namespace Ultfront.Simulation.Colony;
 
-public enum SupplyWait { None, Stock, Money, Held, Capacity }
+public enum SupplyWait { None, Stock, Money, Held, Capacity, Truck, Driver, Fuel, Loading }
 public enum LineState { Reserved, Shipped, Received, Released }
 
 /// <summary>One steel order per project. Its ID, destination, quantity and escrow belong to that project.
@@ -23,6 +23,7 @@ public sealed class SteelOrder
 
 public sealed class SteelLine
 {
+    public long TripId { get; set; }
     public LineState State { get; set; }
     public long SellerId { get; init; }
     public long Grams { get; init; }
@@ -43,6 +44,12 @@ public sealed partial class ColonyWorld
         if (p is not { Owner: Owner.State, Cancelled: false, Order: { } order } || p.SteelDelivered >= p.SteelRequired)
             return CommandResult.Fail("Нет активного заказа стали.");
         order.Hold = hold;
+        if (hold)
+            foreach (var line in order.Pending.Where(l => l.TripId != 0))
+            {
+                AbortPickup(line);
+                line.TripId = 0;
+            }
         order.Wait = hold ? SupplyWait.Held : SupplyWait.None;
         return new(true, hold ? "Сталь останется в резерве у поставщика." : "Отгрузка разрешена.");
     }
@@ -72,6 +79,7 @@ public sealed partial class ColonyWorld
     private void ReleaseSteel(SteelLine line)
     {
         if (line.State != LineState.Reserved) return;
+        if (line.TripId != 0) AbortPickup(line);
         var e = State.Enterprises.Single(e => e.Id == line.SellerId);
         foreach (var lot in line.Lots) AddStock(e.Stock, e.Lots, steel, lot);
         line.Lots = [];
@@ -91,7 +99,19 @@ public sealed partial class ColonyWorld
                 var route = RouteFor(seller.Position, p.Position);
                 // A changed network invalidates the quote. Reoffer its stock on this hour's market.
                 if (TransportFee(line.Grams, route) != line.Fee) { ReleaseSteel(line); continue; }
-                if (RoadRoom(route) < line.Grams) { order.Wait = SupplyWait.Capacity; continue; }
+                TruckTrip? trip = null;
+                if (FleetOrder(p))
+                {
+                    if (line.TripId == 0) { AssignTruck(p, line, seller, route); continue; }
+                    trip = State.Fleet!.Trips.Single(t => t.Id == line.TripId);
+                    if (trip.Depart > Hour) continue;
+                }
+                if (RoadRoom(route) < line.Grams)
+                {
+                    if (trip != null) { trip.Depart++; trip.Arrival++; trip.ReturnStart++; trip.Free++; }
+                    order.Wait = SupplyWait.Capacity;
+                    continue;
+                }
                 var buyer = new Buyer { Kind = BuyerKind.Project, Id = p.Id, Position = p.Position,
                     Account = Ledger.ProjectAccount(p.Id), Demand = line.Grams, Site = p };
                 Settle(steel, buyer, seller, route, line.Grams, line.UnitPrice, line.PricePaid, line.Fee, line);
