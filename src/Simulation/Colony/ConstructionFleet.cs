@@ -21,6 +21,8 @@ public sealed class TruckTrip
 {
     public long Id { get; init; }
     public long ProjectId { get; init; }
+    public long[] PickupRoads { get; init; } = [];
+    public long[] ReturnRoads { get; init; } = [];
     public long Start { get; init; }
     public long Pickup { get; init; }
     public long Depart { get; set; }
@@ -126,6 +128,7 @@ public sealed partial class ColonyWorld
         var trip = new TruckTrip
         {
             Id = NextId(), ProjectId = p.Id, Start = Hour, Pickup = arrive, Depart = start, Arrival = unload,
+            PickupRoads = pickup.Roads, ReturnRoads = back.Roads,
             ReturnStart = leave, Free = leave + (home == 0 ? 0 : back.Hours),
             EmptyFuel = go, CargoFuel = loaded, ReturnFuel = home
         };

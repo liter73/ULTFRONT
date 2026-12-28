@@ -40,11 +40,16 @@ public sealed partial class ColonyWorld
         return node;
     }
 
-    private void AddRoad(Dir a, Dir b)
+    private void AddRoad(Dir a, Dir b, double workKm)
     {
         var na = NodeAt(a); var nb = NodeAt(b);
         if (na.Id == nb.Id) return;
-        State.Roads.Add(new Road { Id = NextId(), A = na.Id, B = nb.Id, LengthKm = DistanceKm(na.Position, nb.Position) });
+        State.Roads.Add(new Road { Id = NextId(), A = na.Id, B = nb.Id, LengthKm = DistanceKm(na.Position, nb.Position), WorkKm = workKm });
+        NetworkChanged();
+    }
+
+    private void NetworkChanged()
+    {
         routes.Clear();
         roadPaths = null;
     }
@@ -54,7 +59,7 @@ public sealed partial class ColonyWorld
     {
         if (roadPaths is not null) return roadPaths;
         var adjacency = State.RoadNodes.ToDictionary(n => n.Id, _ => new List<Road>());
-        foreach (var r in State.Roads) { adjacency[r.A].Add(r); adjacency[r.B].Add(r); }
+        foreach (var r in State.Roads.Where(r => !r.Closed)) { adjacency[r.A].Add(r); adjacency[r.B].Add(r); }
         roadPaths = new();
         foreach (var source in State.RoadNodes)
         {

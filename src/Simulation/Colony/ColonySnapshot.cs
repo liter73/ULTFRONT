@@ -28,7 +28,7 @@ public sealed record ProjectView(long Id, ProjectKind Kind, string Type, string 
     long SteelRequiredKg, long SteelDeliveredKg, int HoursLeft, int HoursTotal, long WorkCost, long WorkPaid, long Cash, bool Cancelled, long SaleEnds,
     SupplyView? Supply);
 public sealed record SupplyView(long ReservedKg, long TransitKg, long MissingKg, long Locked, long Freight, long? NextArrival, SupplyWait Wait, bool Hold);
-public sealed record RoadView(long Id, Dir A, Dir B, double LengthKm, long FlowYesterdayKg, long CapacityKgPerHour);
+public sealed record RoadView(long Id, Dir A, Dir B, double LengthKm, long FlowYesterdayKg, long CapacityKgPerHour, RoadAccess Access);
 public sealed record ShipmentView(Dir From, Dir To, int Good, long Kg, bool Galactic, bool ViaRoad, Dir Position, long HoursLeft, bool Waiting);
 /// <summary>One social category: people, shares (permille), raw influence per channel and income per source over the window
 /// (milli-credits), people a window ago, and people per city (parallel to the snapshot's cities).</summary>
@@ -149,7 +149,7 @@ public sealed partial class ColonyWorld
                 o.Lines.Where(l => l.State is LineState.Shipped or LineState.Received).Sum(l => l.Fee),
                 o.Lines.Where(l => l.State == LineState.Shipped).Min(l => (long?)l.ArrivalHour), o.Wait, o.Hold) : null)).ToArray();
         var roads = s.Roads.Select(r => new RoadView(r.Id, Node(r.A).Position, Node(r.B).Position, r.LengthKm, Kg(r.FlowYesterday),
-            Config.Transport.RoadCapacityKgPerHour)).ToArray();
+            Config.Transport.RoadCapacityKgPerHour, RoadStatus(r))).ToArray();
         var shipments = s.Shipments.Where(x => x.Grams >= 1000).Take(SnapshotShipmentLimit)
             .Select(CargoView).ToArray();
         return new ColonySnapshot(s.Hour, s.Ledger.Balance(Ledger.Treasury), s.Ledger.Balance(Ledger.Investors),

@@ -754,14 +754,41 @@ public partial class ColonyView : Control
 
     private void BuildRoadTabs(long id)
     {
+        RoadView? Find(ColonySnapshot s) => s.Roads.FirstOrDefault(r => r.Id == id);
         Title(s => s.Roads.FirstOrDefault(r => r.Id == id) is { } r ? $"Магистраль {r.LengthKm:0} км" : null);
-        Tab("Обзор", s =>
+        var page = Tab("Обзор", s =>
         {
-            if (s.Roads.FirstOrDefault(r => r.Id == id) is not { } r) return null;
+            if (Find(s) is not { } r) return null;
             long perDay = r.CapacityKgPerHour * ColonyWorld.HoursPerDay;
-            return $"Длина: {r.LengthKm:0} км\nПеревезено вчера: {N(r.FlowYesterdayKg / 1000)} т\nПропускная способность: {N(perDay / 1000)} т в сутки\n" +
-                $"Скорость: {Config.Transport.RoadKmh:0} км/ч против {Config.Transport.OffroadKmh:0} км/ч по бездорожью.";
+            var a = r.Access;
+            string status = a.RepairId != null ? "идёт ремонт" : !a.Closed ? "открыта" :
+                a.ClearAt > s.Hour ? $"закрыта для новых рейсов · освобождение через {a.ClearAt - s.Hour} ч" : "закрыта";
+            string detour = a.DetourFee is long fee ? $"\nОбъезд между узлами {a.DetourHours} ч · {fee / 1000m:0.00} кр/т" : "";
+            return $"Участок №{id} · {status}\nОстаток ресурса {a.ConditionPermille / 10.0:0.0}%\n" +
+                $"Вчера {N(r.FlowYesterdayKg)} кг · забронировано {N(a.BookedKg)} кг\nПредел {N(perDay / 1000)} т в сутки\n" +
+                $"Напрямую {a.DirectHours} ч · {a.DirectFee / 1000m:0.00} кр/т{detour}\n" +
+                $"Ремонт потребует {N(a.Repair.SteelKg)} кг стали и {a.Repair.Hours} ч работ. Резерв со сталью {Cr(a.Repair.Escrow)}.";
         });
+        var toggle = MakeButton("", () =>
+        {
+            if (Find(Latest.World) is { } r) Run(w => w.SetRoadOpen(id, r.Access.Closed));
+        }, "Новые рейсы пойдут в объезд. Ранее согласованные смогут пройти.");
+        var inspect = MakeButton("Перейти к ремонту", () =>
+        {
+            if (Find(Latest.World)?.Access.RepairId is long project) Select(ColonyPick.Project, project);
+        });
+        _liveActions.Add(s =>
+        {
+            if (Find(s) is not { } r) return;
+            toggle.Visible = r.Access.RepairId == null && (!r.Access.Closed || r.Access.ConditionPermille > 0);
+            toggle.Text = r.Access.Closed ? "Открыть участок" : "Закрыть для новых рейсов";
+            inspect.Visible = r.Access.RepairId != null;
+        });
+        page.AddChild(toggle);
+        page.AddChild(Confirmed(s => Find(s)?.Access is { Closed: true, RepairId: null } a && a.ClearAt <= s.Hour
+            ? $"Заказать ремонт за резерв {Cr(a.Repair.Escrow)}" : null, "Подтвердить ремонт", () => Run(w => w.RepairRoad(id)),
+            "Стройка закупит сталь по рыночной цене. После ремонта участок откроется автоматически."));
+        page.AddChild(inspect);
     }
 
     private static string StatusText(EnterpriseStatus status) => status switch
@@ -1037,7 +1064,7 @@ public partial class ColonyView : Control
         Color outline = new(0.08f, 0.09f, 0.11f, 0.95f);
         if (Tool == ColonyTool.City) foreach (var c in s.Cities) DrawRing(c.Position, Config.City.MinDistanceKm, new Color(1, 0.45f, 0.35f, 0.8f));
         if (Tool == ColonyTool.Enterprise) foreach (var c in s.Cities) DrawRing(c.Position, Config.City.CommuteKm, new Color(0.45f, 0.9f, 0.7f, 0.8f));
-        foreach (var r in s.Roads) DrawArc(r.A, r.B, new Color(0.95f, 0.92f, 0.8f, 0.85f), 2.5f);
+        foreach (var r in s.Roads) DrawArc(r.A, r.B, r.Access.Closed ? new Color("ef735c") : new Color(0.95f, 0.92f, 0.8f, 0.85f), 2.5f);
         foreach (var p in s.Projects) if (p.Kind == ProjectKind.Road) DrawArc(p.Position, p.End, new Color(1, 0.65f, 0.25f, 0.8f), 2);
         if (Tool == ColonyTool.Road && _roadStart is Dir start && _app.SurfaceAt(GetViewport().GetMousePosition()) is { } mouse)
             DrawArc(start, new Dir(mouse.X, mouse.Y, mouse.Z), new Color(1, 0.85f, 0.4f, 0.9f), 2);

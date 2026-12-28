@@ -93,7 +93,7 @@
   "transport": {
     "offroadPerTonneKm": 300, "roadPerTonneKm": 30, "offroadKmh": 15, "roadKmh": 60,
     "roadCapacityKgPerHour": 50000, "roadCostPerKm": 50, "roadSteelKgPerKm": 30, "roadBuildHoursPer100Km": 48,
-    "snapKm": 5, "maxRoadKm": 2000,
+    "snapKm": 5, "maxRoadKm": 2000, "serviceFullHours": 2400, "repairPermille": 100,
     "fleet": { "truckCost": 2500, "emptyKg": 4000, "payloadKg": 5000, "fuelGramsPerKm": 250,
       "fuelBatchKg": 600, "fuelPrice": 300, "workingCapital": 250, "handlingHours": 1 }
   },

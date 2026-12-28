@@ -80,6 +80,17 @@ public partial class ColonyView
             Update(world);
             _liveActions.Add(Update);
         }
+        var roads = Tab("Дороги", s =>
+        {
+            int waiting = s.Projects.Count(p => !p.Cancelled && p.Supply?.Wait is SupplyWait.Capacity or
+                SupplyWait.Truck or SupplyWait.Driver or SupplyWait.Fuel);
+            return $"Машин в рейсе {s.Fleet.Busy} из {s.Fleet.Trucks} · ждут перевозки {waiting} строек\n" +
+                $"Открыто участков {s.Roads.Count(r => !r.Access.Closed)} из {s.Roads.Length}\n" +
+                string.Join("\n", s.Roads.Select(r => $"№{r.Id} · {(r.Access.Closed ? "закрыт" : "открыт")} · вчера {N(r.FlowYesterdayKg)} кг " +
+                    $"({100.0 * r.FlowYesterdayKg / r.CapacityKgPerHour / ColonyWorld.HoursPerDay:0.0}%) · бронь {N(r.Access.BookedKg)} кг"));
+        });
+        foreach (var road in world.Roads)
+            roads.AddChild(MakeButton($"Участок №{road.Id} · {road.LengthKm:0} км", () => Select(ColonyPick.Road, road.Id)));
     }
 
     private void BuildArea(long cityId)

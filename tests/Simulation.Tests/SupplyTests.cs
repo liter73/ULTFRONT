@@ -162,6 +162,74 @@ public sealed class SupplyTests
     }
 
     [Fact]
+    public void ClosureDrainsPaidTrafficAndRepairsConsumeSteelWithoutDuplicatingTheRoad()
+    {
+        var w = ColonyWorlds.New();
+        var a = w.Capital.Position;
+        var b = ColonyWorlds.Near(w, a, 100, 1);
+        var c = ColonyWorlds.Near(w, a, 200, 1);
+        Assert.True(w.BuildRoad(a, b).Ok);
+        Assert.True(w.BuildRoad(b, c).Ok);
+        ColonyWorlds.Run(w, 240);
+        var direct = w.RouteFor(a, c);
+        Assert.Equal(2, direct.Roads.Length);
+        Assert.True(w.FoundCity(c, "Порт").Ok);
+        var road = w.State.Roads.Single(r => r.Id == direct.Roads[1]);
+        for (int h = 0; h < 48 && road.Entries.Count == 0; h++) ColonyWorlds.Run(w, 1);
+        Assert.NotEmpty(road.Entries);
+        var bookings = road.Entries.ToArray();
+        Assert.True(w.SetRoadOpen(road.Id, false).Ok);
+        Assert.False(w.RepairRoad(road.Id).Ok);
+        var detour = w.RouteFor(a, c);
+        Assert.DoesNotContain(road.Id, detour.Roads);
+        Assert.True(detour.Hours > direct.Hours && detour.CostPerKg > direct.CostPerKg);
+        Assert.Equal(bookings, road.Entries.ToArray());
+        var view = w.Snapshot().Roads.Single(r => r.Id == road.Id).Access;
+        Assert.True(view.ClearAt > w.Hour);
+        long start = w.Hour;
+        var copy = Reload(w);
+        ColonyWorlds.Run(w, (int)(view.ClearAt - start));
+        ColonyWorlds.Run(copy, (int)(view.ClearAt - start));
+        Assert.Equal(w.StateHash(), copy.StateHash());
+        Assert.True(road.WearGrams > 0);
+        Assert.Empty(road.Entries);
+        long cash = w.State.Ledger.Balance(Ledger.Treasury);
+        var quote = w.Snapshot().Roads.Single(r => r.Id == road.Id).Access.Repair;
+        Assert.True(w.RepairRoad(road.Id).Ok);
+        Assert.Equal(quote.Escrow, cash - w.State.Ledger.Balance(Ledger.Treasury));
+        var repair = w.State.Projects.Single(p => p.RepairRoadId == road.Id);
+        Assert.False(w.SetRoadOpen(road.Id, true).Ok);
+        Assert.False(w.RepairRoad(road.Id).Ok);
+        for (int h = 0; h < 480 && road.Closed; h++) ColonyWorlds.Run(w, 1);
+        Assert.False(road.Closed);
+        Assert.Equal(quote.SteelKg * 1000, repair.SteelDelivered);
+        Assert.Equal(quote.WorkCost, repair.WorkPaid);
+        Assert.Equal(2, w.State.Roads.Count);
+        Assert.Equal(direct.Roads, w.RouteFor(a, c).Roads);
+    }
+
+    [Fact]
+    public void WornRoadCannotReopenAfterCancellingRepairs()
+    {
+        var w = ColonyWorlds.New(7);
+        var a = w.Capital.Position;
+        var b = ColonyWorlds.Near(w, a, 100, 1);
+        Assert.True(w.BuildRoad(a, b).Ok);
+        ColonyWorlds.Run(w, 144);
+        var road = Assert.Single(w.State.Roads);
+        road.WearGrams = w.Config.Transport.RoadCapacityKgPerHour * 1000 * w.Config.Transport.ServiceFullHours - 1;
+        road.Entries[w.Hour + 1] = 1;
+        ColonyWorlds.Run(w, 1);
+        Assert.True(road.Closed);
+        Assert.False(w.SetRoadOpen(road.Id, true).Ok);
+        Assert.True(w.RepairRoad(road.Id).Ok);
+        Assert.True(w.CancelProject(w.State.Projects.Single(p => p.RepairRoadId == road.Id).Id).Ok);
+        Assert.True(road.Closed);
+        Assert.Empty(w.RouteFor(a, b).Roads);
+        Assert.Equal(w.StateHash(), Reload(w).StateHash());
+    }
+
+    [Fact]
     public void Version13CargoGetsAnOrderButNoSecondInvoice()
     {
         var w = ColonyWorlds.New(7);

@@ -245,6 +245,8 @@ public sealed class Enterprise
 
 public sealed class Project
 {
+    public long RepairRoadId { get; set; }
+    public double RoadWorkKm { get; set; }
     public SteelOrder? Order { get; set; }
     public List<StockLot> Lots { get; set; } = [];
     public long Id { get; set; }
@@ -280,6 +282,9 @@ public sealed class RoadNode
 
 public sealed class Road
 {
+    public bool Closed { get; set; }
+    public long WearGrams { get; set; }
+    public double WorkKm { get; set; }
     public long Id { get; set; }
     public long A { get; set; }
     public long B { get; set; }

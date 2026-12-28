@@ -241,8 +241,8 @@ public partial class PrototypeChecks : Node
         Vector2? marker = view.Point(city.Position);
         Check(marker.HasValue, "City icon is projected onto the visible planet");
         await Click(marker!.Value + new Vector2(2, 1), MouseButton.Left);
-        Check(view.SelectedKind == ColonyPick.City && view.SelectedId == city.Id && view.SelectionTabCount == 4,
-            "Left click on a city icon opens its panel with four tabs");
+        Check(view.SelectedKind == ColonyPick.City && view.SelectedId == city.Id && view.SelectionTabCount == 5,
+            "The capital panel includes the construction depot");
         Check(view.BlocksPointer(new Vector2(size.X - 60, size.Y / 2)) && view.BlocksPointer(new Vector2(size.X / 2, 20)) && !view.BlocksPointer(size / 2),
             "Colony panels block world input only over themselves");
         await Screenshot("colony-city");
@@ -433,7 +433,7 @@ public partial class PrototypeChecks : Node
         orbit.Focus(view.HomeDirection);
         orbit.Zoom(3,1,false,size); orbit.Update(10,size);
         await Frames(5);
-        Check(view.SelectionTabCount == 3, "Atlas tabs loaded");
+        Check(view.SelectionTabCount == 4, "Atlas includes the road network");
         Check(view.Latest.World.Atlas.Regions.Length>=2,"Completed colony has its own region");
         await Screenshot("regions");
         await Click(view.Point(city.Position)!.Value,MouseButton.Left);
@@ -447,6 +447,26 @@ public partial class PrototypeChecks : Node
         Check(view.Latest.World.Atlas.Regions[0].DailyAid==12,"Apply button sends regional aid to simulation");
         await view.Host.Step(24);
         Check(view.Latest.World.Atlas.Regions[0].PaidYesterday==12000,"Aid reaches households at daily close");
+        view.Select(ColonyPick.City, city.Id);
+        await Frames(3);
+        var truck = view.FindChildren("*", "Button", true, false).OfType<Button>().Single(b => b.Text.StartsWith("Купить грузовик"));
+        var depotTab = truck.GetParent().GetParent<ScrollContainer>();
+        depotTab.GetParent<TabContainer>().CurrentTab = depotTab.GetIndex();
+        await Frames(3);
+        truck.EmitSignal(BaseButton.SignalName.Pressed);
+        Check(view.Latest.World.Fleet.Trucks == 0, "Buying the first truck requires confirmation");
+        truck.EmitSignal(BaseButton.SignalName.Pressed);
+        await Until(() => view.Latest.World.Fleet.Trucks == 1);
+        Check(view.Latest.World.Fleet.StockKg > 0, "Depot received the expedition fuel");
+        await Screenshot("colony-depot");
+        var road = view.Latest.World.Roads.First();
+        view.Select(ColonyPick.Road, road.Id);
+        await Frames(3);
+        var closeRoad = view.FindChildren("*", "Button", true, false).OfType<Button>().Single(b => b.Text == "Закрыть для новых рейсов");
+        closeRoad.EmitSignal(BaseButton.SignalName.Pressed);
+        await Until(() => view.Latest.World.Roads.Single(r => r.Id == road.Id).Access.Closed);
+        Check(view.Latest.World.Roads.Single(r => r.Id == road.Id).Access.DetourHours != null, "Closing a road displays the detour");
+        await Screenshot("colony-detour");
         view.ClearSelection();
         view.SetLayer(1);
         orbit.Zoom(10,1,false,size); orbit.Update(10,size);

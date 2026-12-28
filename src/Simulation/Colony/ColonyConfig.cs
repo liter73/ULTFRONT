@@ -49,7 +49,7 @@ public sealed record CityRules(long FoundCost, long FoundSteelKg, int FoundBuild
     int MaxDeclineBpPerDay, int GrowthThresholdPermille);
 public sealed record TransportRules(long OffroadPerTonneKm, long RoadPerTonneKm, double OffroadKmh, double RoadKmh,
     long RoadCapacityKgPerHour, long RoadCostPerKm, long RoadSteelKgPerKm, int RoadBuildHoursPer100Km, double SnapKm, double MaxRoadKm,
-    FleetRules Fleet);
+    FleetRules Fleet, int ServiceFullHours, int RepairPermille);
 public sealed record FleetRules(long TruckCost, long EmptyKg, long PayloadKg, long FuelGramsPerKm, long FuelBatchKg,
     long FuelPrice, long WorkingCapital, int HandlingHours);
 public sealed record MarketRules(int PriceStepPermille, int TargetStockHours, int StockCorrectionDays, int SalesMemoryDays, int MaxStockHours, int GalacticUrgencyHours, int FloorPermilleOfCost,
@@ -213,6 +213,8 @@ public sealed record ColonyConfig(int SchemaVersion, string Units, ulong Seed, d
             t.RoadBuildHoursPer100Km > 0 && t.SnapKm > 0 && t.MaxRoadKm > 1, "transport rules: roads must be cheaper and faster than off-road.");
         Require(t.Fleet is { TruckCost: > 0, EmptyKg: > 0, PayloadKg: > 0, FuelGramsPerKm: > 0, FuelBatchKg: > 0,
             FuelPrice: > 0, WorkingCapital: > 0, HandlingHours: > 0 } && goods.Contains("fuel"), "fleet rules must be positive and require fuel.");
+        Require(t.ServiceFullHours > 0 && t.RepairPermille is > 0 and <= 1000 &&
+            t.RoadCapacityKgPerHour <= long.MaxValue / GramsPerKg / t.ServiceFullHours, "road service interval or repair cost is invalid.");
         var m = Market;
         Require(m.PriceStepPermille is > 0 and <= 500 && m.TargetStockHours > 0 && m.StockCorrectionDays > 0 && m.SalesMemoryDays > 0 && m.MaxStockHours >= m.TargetStockHours && m.GalacticUrgencyHours > 0 &&
             m.FloorPermilleOfCost is > 0 and <= 2000 && m.InputStockHours > 0 && m.HouseholdBufferHours >= 0 &&

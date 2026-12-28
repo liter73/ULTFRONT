@@ -286,7 +286,11 @@ public sealed partial class ColonyWorld
         int hours = Math.Max(1, (int)Math.Ceiling(weightedKm / 100 * t.RoadBuildHoursPer100Km));
         var result = StartProject(ProjectKind.Road, "road", $"Магистраль {km:0} км" + (bridges>0 ? $" · мостов {bridges}" : ""), Owner.State, a, b, null, Credits(cost),
             city.Id, Kg(steelKg), hours, 0);
-        if (result.Ok) Log($"Начата стройка магистрали длиной {km:0} км.");
+        if (result.Ok)
+        {
+            State.Projects[^1].RoadWorkKm = weightedKm;
+            Log($"Начата стройка магистрали длиной {km:0} км.");
+        }
         return result;
     }
 
@@ -333,7 +337,7 @@ public sealed partial class ColonyWorld
         Consume();
         if (State.Hour % HoursPerDay == 0) SettleExports();
         foreach (var road in State.Roads)
-            if (road.Entries.Remove(State.Hour,out var grams)) road.FlowToday += grams;
+            if (road.Entries.Remove(State.Hour,out var grams)) RecordRoadUse(road, grams);
         if (State.Hour % HoursPerDay == 0) RunDaily();
     }
 
@@ -376,9 +380,10 @@ public sealed partial class ColonyWorld
                     break;
                 }
                 case ProjectKind.Road:
-                    AddRoad(p.Position, p.End);
+                    if (p.RepairRoadId != 0) FinishRepair(p.RepairRoadId);
+                    else AddRoad(p.Position, p.End, p.RoadWorkKm);
                     Pay(account, ownerAccount, State.Ledger.Balance(account), MoneyReason.ConstructionRefund);
-                    Log($"Открыта {p.Name.ToLowerInvariant()}.");
+                    Log(p.RepairRoadId != 0 ? $"Магистраль №{p.RepairRoadId} отремонтирована и открыта." : $"Открыта {p.Name.ToLowerInvariant()}.");
                     break;
                 case ProjectKind.Housing:
                 {
@@ -459,6 +464,7 @@ public sealed partial class ColonyWorld
         CheckLots();
         CheckOrders();
         CheckFleet();
+        CheckRoads();
     }
 
     public static JsonSerializerOptions SaveOptions() => new() { WriteIndented = false, IncludeFields = false };

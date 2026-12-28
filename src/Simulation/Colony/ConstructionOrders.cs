@@ -104,6 +104,11 @@ public sealed partial class ColonyWorld
                 {
                     if (line.TripId == 0) { AssignTruck(p, line, seller, route); continue; }
                     trip = State.Fleet!.Trips.Single(t => t.Id == line.TripId);
+                    if (trip.CargoFuel != FuelFor(route) || trip.Arrival - trip.Depart != route.Hours)
+                    {
+                        ReleaseSteel(line);
+                        continue;
+                    }
                     if (trip.Depart > Hour) continue;
                 }
                 if (RoadRoom(route) < line.Grams)
