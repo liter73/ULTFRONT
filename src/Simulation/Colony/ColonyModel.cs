@@ -42,13 +42,13 @@ public readonly record struct Dir(double X, double Y, double Z)
 public enum Owner { State, Private }
 public enum EnterpriseStatus { Working, NoWorkers, NoInputs, NoCash, StorageFull, Depleted, Overstocked, Maintenance, ResourceRecovering, Suspended, Strike, Closing }
 public enum ProjectKind { Enterprise, City, Road, Upgrade, Housing, Demolition }
-public enum BuyerKind { City, Enterprise, Project, Foreign, Depot }
+public enum BuyerKind { City, Enterprise, Project, Foreign, Depot, Hub, Warehouse }
 
 /// <summary>Money accounts. Every transfer moves an amount between two accounts, so the sum of all balances
 /// is always zero: the galaxy account (outside the star system) is the only one allowed below zero.</summary>
 public sealed class Ledger
 {
-    public const long Galaxy = 1, Treasury = 2, Investors = 3, Carrier = 4;
+    public const long Galaxy = 1, Treasury = 2, Investors = 3, Carrier = 4, Transit = 5;
     public const string CurrencyCode = "CR";
     // Low two bits identify the owner. Negative values cannot overlap legacy or system accounts.
     public static long CityAccount(long city) => checked(-4 * city);
@@ -57,7 +57,7 @@ public sealed class Ledger
     public static long Entity(long account) => -(account / 4);
     public static long Kind(long account) => account < 0 ? -(account % 4) : -1;
     internal static bool IsAccountId(long account) =>
-        account is Galaxy or Treasury or Investors or Carrier || Kind(account) is >= 0 and <= 2 && Entity(account) > 0;
+        account is Galaxy or Treasury or Investors or Carrier or Transit || Kind(account) is >= 0 and <= 2 && Entity(account) > 0;
     public SortedDictionary<long, long> Balances { get; set; } = new();
 
     public long Balance(long account) => Balances.TryGetValue(account, out long value) ? value : 0;
@@ -106,6 +106,7 @@ public sealed class Basin
 
 public sealed class City
 {
+    public FreightHub Hub { get; set; } = new();
     public List<StockLot> Lots { get; set; } = [];
     public long RegionId { get; set; }
     public long Id { get; set; }
@@ -296,10 +297,11 @@ public sealed class Road
 
 public sealed record JourneyLeg(Dir From, Dir To, double Start, double End, long Road);
 
-public sealed class Shipment
+public sealed record Shipment
 {
     public long TripId { get; set; }
     public int Need { get; set; }
+    public long CarrierAccount { get; set; }
     public long OrderId { get; set; }
     public long[] FamilyShares { get; set; } = [];
     public int OrderLine { get; set; }

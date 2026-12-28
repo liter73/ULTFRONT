@@ -241,7 +241,7 @@ public partial class PrototypeChecks : Node
         Vector2? marker = view.Point(city.Position);
         Check(marker.HasValue, "City icon is projected onto the visible planet");
         await Click(marker!.Value + new Vector2(2, 1), MouseButton.Left);
-        Check(view.SelectedKind == ColonyPick.City && view.SelectedId == city.Id && view.SelectionTabCount == 5,
+        Check(view.SelectedKind == ColonyPick.City && view.SelectedId == city.Id && view.SelectionTabCount == 6,
             "The capital panel includes the construction depot");
         Check(view.BlocksPointer(new Vector2(size.X - 60, size.Y / 2)) && view.BlocksPointer(new Vector2(size.X / 2, 20)) && !view.BlocksPointer(size / 2),
             "Colony panels block world input only over themselves");

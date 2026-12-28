@@ -165,6 +165,7 @@ public sealed partial class ColonyWorld
         InitPopulation(city, population / 5, 0);
         State.Cities.Add(city);
         NewRegion(city);
+        OpenHub(city);
         return city;
     }
 
@@ -327,6 +328,7 @@ public sealed partial class ColonyWorld
     {
         State.Hour++;
         if(State.Hour%6==0) State.Environment=fluids.Step(State.Environment!,State.Hour);
+        AdvanceFreight();
         AdvanceFleet();
         DeliverShipments();
         ProgressProjects();
@@ -430,7 +432,7 @@ public sealed partial class ColonyWorld
         for (int g = 0; g < goodCount; g++)
         {
             long held = 0;
-            foreach (var c in State.Cities) held = checked(held + c.Stock[g]);
+            foreach (var c in State.Cities) held = checked(held + c.Stock[g] + c.Hub.Stock[g]);
             foreach (var e in State.Enterprises) held = checked(held + e.Stock[g]);
             if (State.Fleet is { } depot) held = checked(held + depot.Stock[g]);
             foreach (var s in State.Shipments) if (s.Good == g) held = checked(held + s.Grams);
@@ -438,7 +440,7 @@ public sealed partial class ColonyWorld
             long expected = checked(State.ExternalInflow[g] + State.Produced[g] - State.Consumed[g] + State.Reclassified[g]);
             if (held != expected) throw new InvalidOperationException($"Good {Config.Goods[g].Id}: {held} g held, {expected} g expected.");
             long inTransit = 0;
-            foreach (var c in State.Cities) inTransit += c.InTransit[g];
+            foreach (var c in State.Cities) inTransit += c.InTransit[g] + c.Hub.Incoming[g];
             foreach (var e in State.Enterprises) inTransit += e.InTransit[g];
             if (State.Fleet is { } fleet && g == Config.GoodIndex("fuel")) inTransit += fleet.InTransit;
             if (g == steel) foreach (var p in State.Projects) inTransit += p.SteelInTransit;
@@ -464,6 +466,7 @@ public sealed partial class ColonyWorld
         CheckLots();
         CheckOrders();
         CheckTrade();
+        CheckFreight();
         CheckFleet();
         CheckRoads();
     }

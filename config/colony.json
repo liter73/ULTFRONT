@@ -99,7 +99,9 @@
     "roadCapacityKgPerHour": 50000, "roadCostPerKm": 50, "roadSteelKgPerKm": 30, "roadBuildHoursPer100Km": 48,
     "snapKm": 5, "maxRoadKm": 2000, "serviceFullHours": 2400, "repairPermille": 100,
     "fleet": { "truckCost": 2500, "emptyKg": 4000, "payloadKg": 5000, "fuelGramsPerKm": 250,
-      "fuelBatchKg": 600, "fuelPrice": 300, "workingCapital": 250, "handlingHours": 1 }
+      "fuelBatchKg": 600, "fuelPrice": 300, "workingCapital": 250, "handlingHours": 1,
+      "localTrucks": 40, "rampKgPerHour": 25000, "warehouseKg": 10000, "warehouseCost": 1000,
+      "serviceKm": 10000, "serviceHours": 8, "serviceCost": 100, "expressPermille": 1800, "subsidyPermille": 500 }
   },
   "market": {
     "priceStepPermille": 100, "targetStockHours": 24, "stockCorrectionDays": 7, "salesMemoryDays": 7, "maxStockHours": 168, "galacticUrgencyHours": 12, "floorPermilleOfCost": 1000,

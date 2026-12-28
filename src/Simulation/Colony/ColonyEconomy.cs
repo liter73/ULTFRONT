@@ -450,6 +450,8 @@ public sealed partial class ColonyWorld
         var priority = RegionOf(city).Priority;
         long available = city.LaborForce - city.Leaders - city.Owners - PublicStaff(city), left = available;
         var fleet = city.Id == Capital.Id ? State.Fleet : null;
+        city.Hub.Drivers = (int)Math.Min(city.Hub.Trucks, left);
+        left -= city.Hub.Drivers;
         long onDuty = Math.Min(left, fleet?.Trips.Count ?? 0);
         left -= onDuty;
         foreach (var e in State.Enterprises.Where(x => x.CityId == city.Id && !InCity(x)).OrderByDescending(x => Favored(x,priority)).ThenByDescending(x => x.Wage).ThenBy(x => x.Id))

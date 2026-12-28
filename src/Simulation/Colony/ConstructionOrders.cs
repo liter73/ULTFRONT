@@ -36,6 +36,7 @@ public sealed class GoodsOrder
 public sealed class OrderLine
 {
     public int SoldGood { get; init; }
+    public List<long> Shipments { get; set; } = [];
     public long FreightPaymentId { get; set; }
     public long ReceivedGrams { get; set; }
     public long LostGrams { get; set; }
@@ -116,7 +117,7 @@ public sealed partial class ColonyWorld
                 var seller = new Seller(State.Enterprises.Single(e => e.Id == line.SellerId));
                 var route = RouteFor(seller.Position, p.Position);
                 // A changed network invalidates the quote. Reoffer its stock on this hour's market.
-                if (TransportFee(line.Grams, route) != line.Fee) { ReleaseSteel(line); continue; }
+                if (FleetOrder(p) && TransportFee(line.Grams, route) != line.Fee) { ReleaseSteel(line); continue; }
                 TruckTrip? trip = null;
                 if (FleetOrder(p))
                 {
@@ -129,14 +130,26 @@ public sealed partial class ColonyWorld
                     }
                     if (trip.Depart > Hour) continue;
                 }
-                if (RoadRoom(route) < line.Grams)
+                var buyer = new Buyer { Kind = BuyerKind.Project, Id = p.Id, Position = p.Position,
+                    Account = Ledger.ProjectAccount(p.Id), Demand = line.Grams, Site = p };
+                if (trip == null)
+                {
+                    var quote = QuoteFreight(buyer, seller, steel, route, order);
+                    if (quote == null || quote.Booking?.Room < line.Grams) continue;
+                    route = quote;
+                }
+                if (RoadRoom(route) < line.Grams || trip != null &&
+                    (RampLeft(Capital.Hub, Hour) < line.Grams || RampLeft(CityById(p.CityId)!.Hub, trip.Arrival) < line.Grams))
                 {
                     if (trip != null) { trip.Depart++; trip.Arrival++; trip.ReturnStart++; trip.Free++; }
                     order.Wait = SupplyWait.Capacity;
                     continue;
                 }
-                var buyer = new Buyer { Kind = BuyerKind.Project, Id = p.Id, Position = p.Position,
-                    Account = Ledger.ProjectAccount(p.Id), Demand = line.Grams, Site = p };
+                if (trip != null)
+                {
+                    BookRamp(Capital.Hub, Hour, line.Grams);
+                    BookRamp(CityById(p.CityId)!.Hub, trip.Arrival, line.Grams);
+                }
                 Settle(steel, buyer, seller, route, line.Grams, line.UnitPrice, line.PricePaid, line.Fee, line);
                 order.Wait = SupplyWait.None;
             }
@@ -160,9 +173,10 @@ public sealed partial class ColonyWorld
                     (line.State == LineState.Reserved && !State.Enterprises.Any(e => e.Id == line.SellerId && !e.Closing)))
                     throw new InvalidOperationException("Invalid steel order line.");
                 if (line.State != LineState.Shipped) continue;
-                shipped += line.Grams;
-                if (!State.Shipments.Any(s => s.Id == line.ShipmentId && s.OrderLine == i + 1 && s.Good == steel &&
-                    s.BuyerKind == BuyerKind.Project && s.BuyerId == p.Id && s.Grams == line.Grams && s.ArriveHour == line.ArrivalHour))
+                long outstanding = line.Grams - line.ReceivedGrams - line.LostGrams;
+                shipped += outstanding;
+                if (State.Shipments.Where(s => line.Shipments.Contains(s.Id) && s.OrderLine == i + 1 && s.Good == steel &&
+                    s.BuyerKind == BuyerKind.Project && s.BuyerId == p.Id).Sum(s => s.Grams) != outstanding)
                     throw new InvalidOperationException("Order line has no matching cargo.");
             }
             if (shipped != p.SteelInTransit) throw new InvalidOperationException("Steel shipment total mismatch.");

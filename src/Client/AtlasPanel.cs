@@ -41,6 +41,44 @@ public partial class ColonyView
         _app.Orbit.Zoom(5,1,false,GetViewportRect().Size);
     }
 
+    private void FreightTab(long id)
+    {
+        HubView Hub(ColonySnapshot s) => s.Hubs.First(h => h.CityId == id);
+        var page = Tab("Грузы", s =>
+        {
+            var h = Hub(s);
+            var cfg = Config.Transport.Fleet;
+            string store = h.Bin < 0 ? "Склад не построен" : $"{s.Goods[h.Bin].Name} на складе {N(h.StoredKg)} из {N(cfg.WarehouseKg)} кг";
+            return $"Местная служба · {h.Busy} из {h.Trucks} в рейсе · {h.Repair} в ремонте\n" +
+                $"Водителей {h.Drivers} · топливо {N(h.FuelKg)} кг, в пути {N(h.IncomingKg)} кг\n" +
+                $"Рампа {h.RampKg} из {N(cfg.RampKgPerHour)} кг/ч · ремонт {Cr(h.ServiceCost)}\n{store}\n" +
+                string.Join("\n", h.Trips.Take(5).Select(t => $"№{t.Id} · {N(t.Kg)} кг · возврат через {t.Free - s.Hour} ч"));
+        });
+        var options = new OptionButton();
+        var goods = Latest.World.Goods;
+        for (int i = 0; i < goods.Length; i++)
+            if (goods[i].Kind != GoodKind.Service && goods[i].Id != "fuel" && goods[i].Id != "steel") options.AddItem(goods[i].Name, i);
+        page.AddChild(options);
+        page.AddChild(Confirmed(s => Hub(s).Bin < 0 ? $"Купить склад за {N(Config.Transport.Fleet.WarehouseCost)} кр" : null,
+            "Подтвердить установку склада", () =>
+            {
+                int g = options.GetSelectedId();
+                Run(w => w.BuildWarehouse(id, g));
+            }, "Служба закупает выбранный товар заранее и продаёт его в городе по средней себестоимости."));
+        page.AddChild(Text("Субсидировать подвоз из города"));
+        var origin = new OptionButton();
+        var cities = Latest.World.Cities.Where(c => c.Id != id).ToArray();
+        origin.AddItem("Без субсидии");
+        foreach (var city in cities) origin.AddItem(city.Name);
+        origin.Selected = 1 + Array.FindIndex(cities, c => c.Id == Hub(Latest.World).SubsidyFrom);
+        origin.ItemSelected += i =>
+        {
+            long from = i == 0 ? 0 : cities[i - 1].Id;
+            Run(w => w.SubsidizeRoute(from, id));
+        };
+        page.AddChild(origin);
+    }
+
     private void BuildOverview()
     {
         var world = Latest.World;
@@ -84,7 +122,8 @@ public partial class ColonyView
         {
             int waiting = s.Projects.Count(p => !p.Cancelled && p.Supply?.Wait is SupplyWait.Capacity or
                 SupplyWait.Truck or SupplyWait.Driver or SupplyWait.Fuel);
-            return $"Машин в рейсе {s.Fleet.Busy} из {s.Fleet.Trucks} · ждут перевозки {waiting} строек\n" +
+            return $"Местные машины {s.Hubs.Sum(h => h.Busy)} из {s.Hubs.Sum(h => h.Trucks)} · ремонт {s.Hubs.Sum(h => h.Repair)}\n" +
+                $"Машин в рейсе {s.Fleet.Busy} из {s.Fleet.Trucks} · ждут перевозки {waiting} строек\n" +
                 $"Открыто участков {s.Roads.Count(r => !r.Access.Closed)} из {s.Roads.Length}\n" +
                 string.Join("\n", s.Roads.Select(r => $"№{r.Id} · {(r.Access.Closed ? "закрыт" : "открыт")} · вчера {N(r.FlowYesterdayKg)} кг " +
                     $"({100.0 * r.FlowYesterdayKg / r.CapacityKgPerHour / ColonyWorld.HoursPerDay:0.0}%) · бронь {N(r.Access.BookedKg)} кг"));

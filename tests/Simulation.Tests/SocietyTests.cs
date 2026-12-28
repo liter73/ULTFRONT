@@ -63,7 +63,7 @@ public sealed class SocietyTests
     {
         var world = ColonyWorlds.New();
         var c = world.Capital;
-        Assert.Equal(world.State.Enterprises.Sum(e => e.Workers), c.Employed);
+        Assert.Equal(world.State.Enterprises.Sum(e => e.Workers) + c.Hub.Drivers, c.Employed);
         Assert.True(c.Leaders > 0 && c.Employed <= c.LaborForce - c.Leaders - c.Owners, "Leaders and owners do not hold enterprise jobs.");
     }
 

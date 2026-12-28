@@ -276,6 +276,9 @@ public partial class ColonyView : Control
         MoneyReason.MigrantSavings => "сбережения уехавших",
         MoneyReason.CapitalFlight => "вывоз капитала",
         MoneyReason.Medicine => "лекарства",
+        MoneyReason.VehicleService => "техническое обслуживание",
+        MoneyReason.Warehouse => "склад",
+        MoneyReason.TransitLine => "транспортная линия",
         MoneyReason.VehiclePurchase => "покупка грузовика",
         MoneyReason.WorkingCapital => "оборотные средства нового предприятия",
         _ => "резерв стройки"
@@ -391,6 +394,7 @@ public partial class ColonyView : Control
                 Ledger.Galaxy => "Внешний мир",
                 Ledger.Treasury => "Казна",
                 Ledger.Investors => "Частный капитал",
+                Ledger.Transit => "Грузовая служба",
                 Ledger.Carrier => "Строительное депо",
                 _ when Ledger.Kind(account) == 0 => snapshot.Cities.FirstOrDefault(c => c.Id == id) is { } city
                     ? $"Жители «{city.Name}» #{id}" : $"Жители #{id}",
@@ -580,6 +584,7 @@ public partial class ColonyView : Control
         });
         AddCitizensTab(id);
         if (Latest.World.Cities[0].Id == id) BuildDepotTab();
+        FreightTab(id);
         var overview = _selectionTabs.GetChild<ScrollContainer>(0).GetChild<VBoxContainer>(0);
         overview.AddChild(MakeButton("Управление регионом",()=>{SetLayer(2); Select(ColonyPick.Area,id);}));
         _cityEnterprises = Tab("Предприятия", s => s.Cities.Any(c => c.Id == id)
@@ -1071,6 +1076,14 @@ public partial class ColonyView : Control
 
         if (layer==3)
         {
+            foreach (var run in s.Hubs.SelectMany(h => h.Trips).Concat(s.Fleet.Runs))
+            {
+                if (Point(run.At) is not Vector2 pos || run.Start > s.Hour) continue;
+                DrawRect(new Rect2(pos - new Vector2(4, 3), new Vector2(8, 6)), new Color("82dbfb"));
+                if (pos.DistanceTo(GetLocalMousePosition()) < 11)
+                    DrawString(font, pos + new Vector2(10, 15), $"Рейс №{run.Id} · свободен через {run.Free - s.Hour} ч",
+                        HorizontalAlignment.Left, -1, 13, Colors.White);
+            }
             foreach(var cargo in s.Shipments)
             {
                 if (cargo.Waiting || Point(cargo.Position) is not Vector2 at) continue;

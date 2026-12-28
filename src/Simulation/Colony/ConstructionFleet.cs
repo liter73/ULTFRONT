@@ -6,6 +6,8 @@ namespace Ultfront.Simulation.Colony;
 
 public sealed class ConstructionFleet
 {
+    public List<long> Workshop { get; set; } = [];
+    public long MileageM { get; set; }
     public int Trucks { get; set; }
     public int Drivers { get; set; }
     public long PurchaseCost { get; set; }
@@ -23,6 +25,8 @@ public sealed class TruckTrip
     public long ProjectId { get; init; }
     public long[] PickupRoads { get; init; } = [];
     public long[] ReturnRoads { get; init; } = [];
+    public Dir Source { get; init; }
+    public Dir Destination { get; init; }
     public long Start { get; init; }
     public long Pickup { get; init; }
     public long Depart { get; set; }
@@ -41,7 +45,7 @@ public sealed class TruckTrip
 }
 
 public sealed record FleetView(int Trucks, int Drivers, int Busy, long? FreeAt, long StockKg, long CommittedKg,
-    long IncomingKg, long UsedKg, long Cash, long PurchasePrice, long RefillPrice);
+    long IncomingKg, long UsedKg, long Cash, long PurchasePrice, long RefillPrice, int InService, RunView[] Runs);
 
 public sealed partial class ColonyWorld
 {
@@ -107,6 +111,8 @@ public sealed partial class ColonyWorld
     {
         var depot = State.Fleet!;
         var order = p.Order!;
+        if (depot.Trips.Count + depot.Workshop.Count >= depot.Trucks && depot.Workshop.Count > 0)
+        { order.Wait = SupplyWait.Workshop; return false; }
         if (depot.Trips.Count >= depot.Drivers)
         {
             order.Wait = depot.Drivers < depot.Trucks ? SupplyWait.Driver : SupplyWait.Truck;
@@ -124,10 +130,12 @@ public sealed partial class ColonyWorld
         long arrive = Hour + (go == 0 ? 0 : pickup.Hours);
         long start = arrive + Trucks.HandlingHours;
         long unload = start + route.Hours;
+        if (RampLeft(Capital.Hub, start) < line.Grams || RampLeft(CityById(p.CityId)!.Hub, unload) < line.Grams)
+        { order.Wait = SupplyWait.Ramp; return false; }
         long leave = unload + Trucks.HandlingHours;
         var trip = new TruckTrip
         {
-            Id = NextId(), ProjectId = p.Id, Start = Hour, Pickup = arrive, Depart = start, Arrival = unload,
+            Source = seller.Position, Destination = p.Position, Id = NextId(), ProjectId = p.Id, Start = Hour, Pickup = arrive, Depart = start, Arrival = unload,
             PickupRoads = pickup.Roads, ReturnRoads = back.Roads,
             ReturnStart = leave, Free = leave + (home == 0 ? 0 : back.Hours),
             EmptyFuel = go, CargoFuel = loaded, ReturnFuel = home
@@ -165,8 +173,10 @@ public sealed partial class ColonyWorld
             TakeStock(depot.Stock, depot.Lots, Fuel, burn);
             State.Consumed[Fuel] += burn;
             depot.UsedFuel += burn;
+            depot.MileageM += burn * 1000 / Trucks.FuelGramsPerKm;
             t.Burned = total;
         }
+        depot.Workshop.RemoveAll(at => at <= Hour);
         long bill = depot.Trips.Count * Math.Max(LegalWage(Capital), CityWage(Capital));
         long cash = State.Ledger.Balance(Ledger.Carrier);
         if (bill > cash) SubsidizeDepot(bill - cash);
@@ -178,6 +188,9 @@ public sealed partial class ColonyWorld
         Attribute(Capital, IncomeSource.Labor, paid - tax);
         State.StateIncomeToday += tax;
         depot.Trips.RemoveAll(t => t.Free <= Hour);
+        long meter = depot.MileageM;
+        Service(Capital, depot.Workshop, ref meter, depot.Trucks - depot.Trips.Count - depot.Workshop.Count, Ledger.Carrier);
+        depot.MileageM = meter;
     }
 
     private FleetView FleetPicture()
@@ -185,13 +198,22 @@ public sealed partial class ColonyWorld
         var d = State.Fleet;
         return new FleetView(d?.Trucks ?? 0, d?.Drivers ?? 0, d?.Trips.Count ?? 0, d?.Trips.Min(t => (long?)t.Free),
             (d?.Stock[Fuel] ?? 0) / 1000, (d?.Trips.Sum(t => t.CommittedFuel()) ?? 0) / 1000, (d?.InTransit ?? 0) / 1000,
-            (d?.UsedFuel ?? 0) / 1000, State.Ledger.Balance(Ledger.Carrier), TruckPackage, RefillCost);
+            (d?.UsedFuel ?? 0) / 1000, State.Ledger.Balance(Ledger.Carrier), TruckPackage, RefillCost,
+            d?.Workshop.Count ?? 0, d?.Trips.Select(t =>
+            {
+                Dir Position(Dir a, Dir b, long first, long last) => Geography.Between(a, b, Math.Clamp((Hour - first) / (double)Math.Max(1, last - first), 0, 1));
+                var at = Hour < t.Depart ? Position(Capital.Position, t.Source, t.Start, t.Pickup) :
+                    Hour < t.Arrival ? Position(t.Source, t.Destination, t.Depart, t.Arrival) :
+                    Position(t.Aborted ? t.Source : t.Destination, Capital.Position, t.ReturnStart, t.Free);
+                return new RunView(t.Id, t.Start, t.Depart, t.Arrival, t.Free, at,
+                    (State.Shipments.FirstOrDefault(s => s.TripId == t.Id)?.Grams ?? 0) / 1000, 1);
+            }).ToArray() ?? []);
     }
 
     private void CheckFleet()
     {
         if (State.Fleet is not { } d) return;
-        if (d.Trucks < 1 || d.Drivers < 0 || d.Drivers > d.Trucks || d.Trips.Count > d.Trucks ||
+        if (d.Trucks < 1 || d.Drivers < 0 || d.Drivers > d.Trucks || d.Trips.Count + d.Workshop.Count > d.Trucks ||
             d.PurchaseCost <= 0 || d.EmptyKg <= 0 || d.InTransit < 0 || d.UsedFuel < 0 ||
             d.Stock[Fuel] < d.Trips.Sum(t => t.CommittedFuel()) || d.Trips.Select(t => t.Id).Distinct().Count() != d.Trips.Count)
             throw new InvalidOperationException("Invalid construction fleet.");

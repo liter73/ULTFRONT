@@ -54,7 +54,7 @@ public sealed partial class ColonyWorld
 
     private long Destination(Buyer b) => b.Kind switch
     {
-        BuyerKind.City => b.Id,
+        BuyerKind.City or BuyerKind.Hub or BuyerKind.Warehouse => b.Id,
         BuyerKind.Enterprise => State.Enterprises.First(e => e.Id == b.Id).CityId,
         BuyerKind.Project => b.Site!.CityId,
         _ => Capital.Id
@@ -110,7 +110,7 @@ public sealed partial class ColonyWorld
     private long Eligible(Seller s, int g, GoodsOrder order, long eta)
     {
         long available = 0;
-        foreach (var l in s.Firm?.Lots ?? s.Site!.Lots)
+        foreach (var l in s.Firm?.Lots ?? s.Store?.Hub.Lots ?? s.Site!.Lots)
         {
             if (l.GoodId != Config.Goods[g].Id) continue;
             if (Qualifies(l, g, order, eta)) available += l.Grams;

@@ -97,7 +97,7 @@ public sealed partial class ColonyWorld
 
     private void AgeInventories()
     {
-        foreach (var c in State.Cities) ExpireStock(c.Stock, c.Lots);
+        foreach (var c in State.Cities) { ExpireStock(c.Stock, c.Lots); ExpireStock(c.Hub.Stock, c.Hub.Lots); }
         foreach (var e in State.Enterprises) e.SpoilageCostToday += ExpireStock(e.Stock, e.Lots);
     }
 
@@ -117,7 +117,7 @@ public sealed partial class ColonyWorld
             }
             if (!expected.SequenceEqual(total)) throw new InvalidOperationException("Inventory batches and mass totals disagree.");
         }
-        foreach (var c in State.Cities) Check(c.Lots, c.Stock);
+        foreach (var c in State.Cities) { Check(c.Lots, c.Stock); Check(c.Hub.Lots, c.Hub.Stock); }
         foreach (var e in State.Enterprises) Check(e.Lots, e.Stock);
         if (State.Fleet is { } depot) Check(depot.Lots, depot.Stock);
         foreach (var p in State.Projects) { var total = Goods(); total[steel] = p.SteelDelivered; Check(p.Lots, total); }

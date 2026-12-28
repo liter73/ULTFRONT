@@ -54,7 +54,8 @@ public sealed record TransportRules(long OffroadPerTonneKm, long RoadPerTonneKm,
     long RoadCapacityKgPerHour, long RoadCostPerKm, long RoadSteelKgPerKm, int RoadBuildHoursPer100Km, double SnapKm, double MaxRoadKm,
     FleetRules Fleet, int ServiceFullHours, int RepairPermille);
 public sealed record FleetRules(long TruckCost, long EmptyKg, long PayloadKg, long FuelGramsPerKm, long FuelBatchKg,
-    long FuelPrice, long WorkingCapital, int HandlingHours);
+    long FuelPrice, long WorkingCapital, int HandlingHours, int LocalTrucks, int RampKgPerHour, int WarehouseKg,
+    int WarehouseCost, int ServiceKm, int ServiceHours, int ServiceCost, int ExpressPermille, int SubsidyPermille);
 public sealed record MarketRules(int PriceStepPermille, int TargetStockHours, int StockCorrectionDays, int SalesMemoryDays, int MaxStockHours, int GalacticUrgencyHours, int FloorPermilleOfCost,
     int InputStockHours, int HouseholdBufferHours, int WageStepPermille, long MinWagePerHour, long StartWagePerHour);
 public sealed record FiscalRules(int ReserveDays, int OwnerConsumptionPermille);
@@ -221,6 +222,9 @@ public sealed record ColonyConfig(int SchemaVersion, string Units, ulong Seed, d
             t.RoadBuildHoursPer100Km > 0 && t.SnapKm > 0 && t.MaxRoadKm > 1, "transport rules: roads must be cheaper and faster than off-road.");
         Require(t.Fleet is { TruckCost: > 0, EmptyKg: > 0, PayloadKg: > 0, FuelGramsPerKm: > 0, FuelBatchKg: > 0,
             FuelPrice: > 0, WorkingCapital: > 0, HandlingHours: > 0 } && goods.Contains("fuel"), "fleet rules must be positive and require fuel.");
+        Require(t.Fleet is { LocalTrucks: > 1 and <= 1000, RampKgPerHour: > 0, WarehouseKg: > 0, WarehouseCost: > 0,
+            ServiceKm: > 0, ServiceHours: > 0, ServiceCost: > 0, ExpressPermille: >= 1000, SubsidyPermille: > 0 and < 1000 },
+            "invalid depot, express or service limits.");
         Require(t.ServiceFullHours > 0 && t.RepairPermille is > 0 and <= 1000 &&
             t.RoadCapacityKgPerHour <= long.MaxValue / GramsPerKg / t.ServiceFullHours, "road service interval or repair cost is invalid.");
         var m = Market;

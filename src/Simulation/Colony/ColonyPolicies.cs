@@ -148,7 +148,10 @@ public sealed partial class ColonyWorld
             var need = Config.Needs[n];
             if (!need.Basic && !need.LivingMinimum) continue;
             // A shortage price does not raise the minimum, which would only raise the price again.
-            long cost = Value(checked(people * need.GramsPerCapitaDay[city.Tier]), Math.Min(city.LastPrice[needGood[n]], EntryPrice(needGood[n])));
+            int g = needGood[n];
+            var market = RegionOf(city).Markets.FirstOrDefault(m => m.Good == g);
+            long freight = market is { Volume: > 0 } ? (long)((Int128)market.Freight * 1000 / market.Volume) : 0;
+            long cost = Value(checked(people * need.GramsPerCapitaDay[city.Tier]), Math.Min(city.LastPrice[g], EntryPrice(g) + freight));
             if (need.Basic) basics = checked(basics + cost); else services = checked(services + cost);
         }
         return (basics, services);

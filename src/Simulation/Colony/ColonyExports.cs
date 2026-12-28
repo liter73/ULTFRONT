@@ -76,16 +76,19 @@ public sealed partial class ColonyWorld
             foreach (var (_, g, seller, first) in offers.OrderBy(o => o.Ratio).ThenBy(o => o.Good).ThenBy(o => o.Seller.Id))
             {
                 // Earlier deals of the day may have filled the road.
-                var route = Usable(first, seller.Position, n.Center);
+                var buyer = new Buyer { Kind = BuyerKind.Foreign, Id = index, Position = n.Center, Account = Ledger.Galaxy, Demand = needs[g] };
+                var terms = OrderFor(buyer, g, budget);
+                var route = QuoteFreight(buyer, new Seller(seller), g, Usable(first, seller.Position, n.Center), terms);
+                if (route == null) continue;
                 double delivered = seller.Price[g] + route.CostPerKg;
                 long wanted = (long)(needs[g] * ForeignAppetite(g, delivered)) - bought[g];
                 long affordable = (long)(budget * 1000.0 / delivered);
                 long amount = Math.Min(Math.Min(wanted, affordable), Math.Min(Surplus(seller, g), RoadRoom(route))) / 1000 * 1000;
-                var terms = OpenOrder(BuyerKind.Foreign, index, n.Center, g, amount, budget, Capital.Id);
-                amount = Math.Min(amount, Eligible(new Seller(seller), g, terms, Hour + route.Hours)) / 1000 * 1000;
+                amount = Math.Min(amount, route.Booking?.Room ?? long.MaxValue);
+                amount = Math.Min(amount, Eligible(new Seller(seller), g, terms, Hour + route.Preparation + route.Hours)) / 1000 * 1000;
                 if (amount <= 0) continue;
                 long pay = Value(amount, seller.Price[g]), fee = TransportFee(amount, route);
-                Settle(g, new Buyer { Order = terms, Kind = BuyerKind.Foreign, Id = index, Position = n.Center, Account = Ledger.Galaxy, Demand = amount },
+                Settle(g, buyer,
                     new Seller(seller), route, amount, seller.Price[g], pay, fee);
                 bought[g] += amount;
                 budget = Math.Max(0, budget - pay - fee);
