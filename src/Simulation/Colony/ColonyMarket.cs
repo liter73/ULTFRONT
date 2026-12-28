@@ -197,6 +197,8 @@ public sealed partial class ColonyWorld
 
     private sealed class Buyer
     {
+        public GoodsOrder? Order;
+        public Procurement Policy;
         public Project? Site;
         public BuyerKind Kind;
         public long Id;
@@ -232,6 +234,7 @@ public sealed partial class ColonyWorld
     /// </summary>
     private void TradeHour()
     {
+        StartMarketHour();
         DispatchReservations();
         var buyers = new List<Buyer>();
         for (int g = 0; g < goodCount; g++)
@@ -247,7 +250,7 @@ public sealed partial class ColonyWorld
             CollectBuyers(g, buyers, leadHours);
             if (buyers.Count == 0) { if (State.Hour % HoursPerDay == 0) RecordShortage(g, 0); continue; }
             int offset = (int)(State.Hour % buyers.Count);
-            for (int i = 0; i < buyers.Count; i++) Buy(g, buyers[(i + offset) % buyers.Count], sellers, galactic);
+            for (int i = 0; i < buyers.Count; i++) Shop(g, buyers[(i + offset) % buyers.Count], sellers, galactic);
             // Once a day, in the last hour, demand of buyers about to run out that nobody could cover is a shortage
             // signal to every domestic producer. Unfilled wishes to build a reserve are not a shortage.
             if (State.Hour % HoursPerDay != 0) continue;
@@ -336,7 +339,7 @@ public sealed partial class ColonyWorld
 
     private void Buy(int g, Buyer buyer, List<Seller> sellers, long? galactic)
     {
-        var order = buyer.Site?.Order;
+        var order = buyer.Site?.Order ?? buyer.Order!;
         bool fleet = FleetOrder(buyer.Site);
         for (int round = 0; round < 6 && buyer.Demand > 0; round++)
         {
@@ -350,32 +353,44 @@ public sealed partial class ColonyWorld
                     return;
                 }
             }
-            Seller? best = null; Route? bestRoute = null; double bestDelivered = double.MaxValue;
+            Seller? best = null;
+            Route? bestRoute = null;
+            double bestScore = double.MaxValue;
+            long available = 0, price = 0;
+            order.Wait = order.Hold ? SupplyWait.Held : SupplyWait.Stock;
+            void Consider(Seller? seller, long unit, Route route)
+            {
+                bool imported = seller == null;
+                long eta = Hour + route.Hours + (imported ? Config.Galactic.DeliveryHours : 0);
+                if (fleet) eta += RouteFor(Capital.Position, seller!.Position).Hours + Trucks.HandlingHours;
+                if (order.HardDeadline && eta > order.Deadline) { order.Wait = SupplyWait.Deadline; return; }
+                long volume = seller == null ? long.MaxValue : Eligible(seller, g, order, eta);
+                if (volume == 0) return;
+                double cost = unit + route.CostPerKg;
+                double score = buyer.Policy == Procurement.Fastest ? eta - Hour : cost;
+                if (score >= bestScore) return;
+                best = seller;
+                bestRoute = route;
+                bestScore = score;
+                price = unit;
+                available = volume;
+            }
             foreach (var s in sellers)
             {
                 if (s.Stock(g) == 0 || s.Id == buyer.Exclude) continue;
-                if (order is not null && (((order.Hold || fleet) && s.Leaving) ||
-                    (s.Firm?.Lots ?? s.Site!.Lots).Any(l => l.GoodId == Config.Goods[g].Id && Expired(l, g)))) continue;
-                var route = fleet ? RouteFor(s.Position, buyer.Position) : Usable(RouteFor(s.Position, buyer.Position), s.Position, buyer.Position);
-                double delivered = s.Price(g) + route.CostPerKg;
-                if (delivered < bestDelivered) { best = s; bestRoute = route; bestDelivered = delivered; }
+                if (((order.Hold || fleet) && s.Leaving) || (order.Supplier > 0 && order.Supplier != s.Id) ||
+                    (buyer.Policy == Procurement.ImportOnly && Config.Goods[g].Id == "oil") ||
+                    (buyer.Policy == Procurement.LocalOnly && CityById(s.CityId)!.RegionId != CityById(order.CityId)!.RegionId))
+                { order.Wait = SupplyWait.Policy; continue; }
+                var route = RouteFor(s.Position, buyer.Position);
+                Consider(s, s.Price(g), fleet ? route : Usable(route, s.Position, buyer.Position));
             }
-            Route? galacticRoute = null;
-            if (galactic is long gp && buyer.Urgent)
-            {
-                galacticRoute = Usable(RouteFor(Capital.Position, buyer.Position), Capital.Position, buyer.Position,true);
-                double delivered = gp + galacticRoute.CostPerKg;
-                if (delivered < bestDelivered) { best = null; bestRoute = galacticRoute; bestDelivered = delivered; }
-                else galacticRoute = null;
-            }
-            if (bestRoute is null)
-            {
-                if (order is not null) order.Wait = order.Hold ? SupplyWait.Held : SupplyWait.Stock;
-                return;
-            }
-            bool fromGalaxy = galacticRoute is not null;
-            long price = fromGalaxy ? galactic!.Value : best!.Price(g);
-            long available = fromGalaxy ? long.MaxValue : best!.Stock(g);
+            if (galactic is long gp && buyer.Urgent && buyer.Policy != Procurement.LocalOnly && order.Supplier == 0)
+                Consider(null, gp, Usable(RouteFor(Capital.Position, buyer.Position), Capital.Position, buyer.Position, true));
+            if (bestRoute is null) return;
+            order.Wait = SupplyWait.None;
+            bool fromGalaxy = best is null;
+            double bestDelivered = price + bestRoute.CostPerKg;
             if (fleet) available = Math.Min(available, Kg(Math.Min(Trucks.PayloadKg, Config.Transport.RoadCapacityKgPerHour)));
             if (buyer.Sponsor != 0)
             {
@@ -396,10 +411,10 @@ public sealed partial class ColonyWorld
             }
             if (grams <= 0)
             {
-                if (order is not null) order.Wait = SupplyWait.Money;
+                order.Wait = SupplyWait.Money;
                 return;
             }
-            SteelLine? line = null;
+            OrderLine? line = null;
             if (buyer.Site is { } site)
             {
                 line = ReserveSteel(site, best!, grams, price, pay, fee);
@@ -419,8 +434,22 @@ public sealed partial class ColonyWorld
     private Route Usable(Route route, Dir from, Dir to,bool imported=false) =>
         route.Roads.Length > 0 && RoadRoom(route,imported) == 0 ? MakeRoute(Weighted(from, to), 0, []) : route;
 
-    private void Settle(int g, Buyer buyer, Seller? seller, Route route, long grams, long price, long pay, long fee, SteelLine? line = null)
+    private void Settle(int g, Buyer buyer, Seller? seller, Route route, long grams, long price, long pay, long fee, OrderLine? line = null)
     {
+        var order = OrderFor(buyer, g, buyer.Kind == BuyerKind.Foreign ? pay + fee : State.Ledger.Balance(buyer.Account));
+        long eta = Hour + route.Hours + (seller == null ? Config.Galactic.DeliveryHours : 0);
+        if (line == null)
+        {
+            if (order.Lines.Count == 0) State.Orders.Add(order);
+            line = new OrderLine { SoldGood = g, SellerId = seller?.Id ?? 0, Grams = grams, UnitPrice = price, PricePaid = pay, Fee = fee };
+            if (seller?.Firm is { } source)
+                line.Lots = TakeStock(source.Stock, source.Lots, g, grams, l => Qualifies(l, g, order, eta));
+            else if (seller?.Site is { } site) line.Lots = TakeSteel(site, grams);
+            order.Lines.Add(line);
+        }
+        line.PaymentId = State.PaymentHistory!.NextId;
+        long[] familyShares = [];
+        int requested = order.Good;
         City haulers;
         List<StockLot> cargo;
         if (seller is null)
@@ -434,21 +463,22 @@ public sealed partial class ColonyWorld
         }
         else
         {
-            if (line is not null) line.PaymentId = State.PaymentHistory!.NextId;
             Pay(buyer.Account, seller.Firm is null ? Ledger.ProjectAccount(seller.Id) : Ledger.EnterpriseAccount(seller.Id), pay,
                 buyer.Kind == BuyerKind.Foreign ? MoneyReason.Export : MoneyReason.Sale, g, grams);
             if (seller.Firm is { } firm)
             {
-                cargo = line?.Lots ?? TakeStock(firm.Stock, firm.Lots, g, grams);
+                cargo = line.Lots;
                 firm.SoldCostToday += LotCost(cargo);
                 firm.RevenueToday += pay;
                 firm.SoldToday[g] = checked(firm.SoldToday[g] + grams);
             }
-            else cargo = line?.Lots ?? TakeSteel(seller.Site!, grams);
+            else cargo = line.Lots;
             haulers = CityById(seller.CityId)!;
         }
         // Haulage is paid to the carriers living in the seller's city (the galaxy's cargo is hauled from the first colony).
-        if (line is { TripId: > 0 })
+        if (buyer.Account == Ledger.CityAccount(haulers.Id)) fee = line.Fee = 0;
+        if (fee > 0) line.FreightPaymentId = State.PaymentHistory!.NextId;
+        if (line.TripId > 0)
             Pay(buyer.Account, Ledger.Carrier, fee, MoneyReason.Haulage, g, grams);
         else if (buyer.Account != Ledger.CityAccount(haulers.Id))
         {
@@ -456,7 +486,8 @@ public sealed partial class ColonyWorld
             haulers.IncomeToday += fee;
             Attribute(haulers, IncomeSource.Labor, fee);
         }
-        Reprice(cargo, checked(pay + (buyer.Account != Ledger.CityAccount(haulers.Id) ? fee : 0)));
+        Reprice(cargo, checked(pay + fee));
+        RecordDeal(order, grams, pay, fee);
         foreach(var (road,hour) in Entries(route,seller is null))
             road.Entries[hour]=road.Entries.GetValueOrDefault(hour)+grams;
         long deliveredPerKg = (long)Math.Ceiling(price + route.CostPerKg);
@@ -468,20 +499,19 @@ public sealed partial class ColonyWorld
             case BuyerKind.City:
             {
                 var city = CityById(buyer.Id)!;
-                long[] parts = Charge(city, g, grams, pay + (city.Id == haulers.Id ? 0 : fee));
-                for (int i = 0; i < FamilyCount; i++) city.Families[i].Ordered[g] += parts[i];
-                city.Planned[g] -= Math.Min(city.Planned[g], grams);
-                city.InTransit[g] += grams;
-                // Residents hauling their own purchases pay nobody for it, so their plans must not set that money aside.
-                city.LastPrice[g] = city.Id == haulers.Id ? price : deliveredPerKg;
-                city.SpentToday += pay + (city.Id == haulers.Id ? 0 : fee);
+                familyShares = Charge(city, requested, grams, pay + fee);
+                for (int i = 0; i < FamilyCount; i++) city.Families[i].Ordered[requested] += familyShares[i];
+                city.Planned[requested] -= Math.Min(city.Planned[requested], grams);
+                city.InTransit[requested] += grams;
+                city.LastPrice[requested] = fee == 0 ? price : deliveredPerKg;
+                city.SpentToday += pay + fee;
                 break;
             }
             case BuyerKind.Enterprise:
             {
                 var e = State.Enterprises.First(x => x.Id == buyer.Id);
-                e.InTransit[g] += grams;
-                e.LastInputPrice[g] = deliveredPerKg;
+                e.InTransit[requested] += grams;
+                e.LastInputPrice[requested] = deliveredPerKg;
                 e.CostsToday += pay + fee;
                 break;
             }
@@ -494,14 +524,14 @@ public sealed partial class ColonyWorld
         State.TradedValueToday[g] = checked(State.TradedValueToday[g] + pay);
         var shipment = new Shipment
         {
-            Id = NextId(), Good = g, Grams = grams, Lots = cargo, BuyerKind = buyer.Kind, BuyerId = buyer.Id,
+            Id = NextId(), OrderId = order.Id, Need = requested, FamilyShares = familyShares, Good = g, Grams = grams, Lots = cargo, BuyerKind = buyer.Kind, BuyerId = buyer.Id,
             DepartHour = State.Hour + (seller is null ? Config.Galactic.DeliveryHours : 0),
             Path = route.Legs,
             ArriveHour = State.Hour + route.Hours + (seller is null ? Config.Galactic.DeliveryHours : 0),
             From = seller?.Position ?? Capital.Position, To = buyer.Position, ViaRoad = route.Roads.Length > 0, Galactic = seller is null
         };
-        if (line is not null)
         {
+            line.LotIds = cargo.Select(l => l.Id).ToArray();
             line.State = LineState.Shipped;
             line.Lots = [];
             line.ShipmentId = shipment.Id;
@@ -511,7 +541,7 @@ public sealed partial class ColonyWorld
                 State.Fleet!.Trips.Single(t => t.Id == line.TripId).ShipmentId = shipment.Id;
             }
             line.ArrivalHour = shipment.ArriveHour;
-            shipment.OrderLine = buyer.Site!.Order!.Lines.IndexOf(line) + 1;
+            shipment.OrderLine = order.Lines.Count == 1 ? 1 : order.Lines.IndexOf(line) + 1;
         }
         State.Shipments.Add(shipment);
     }
@@ -521,45 +551,63 @@ public sealed partial class ColonyWorld
         foreach (var s in State.Shipments)
         {
             if (s.ArriveHour > State.Hour) continue;
+            var order = OrderOf(s);
+            var line = order.Lines[s.OrderLine - 1];
+            int g = order.Good;
+            long good = 0, losses = 0;
+            var usable = new List<StockLot>();
+            foreach (var lot in s.Lots)
+            {
+                if (Expired(lot, s.Good))
+                {
+                    Spoil(s.Good, lot.Grams);
+                    losses += lot.Cost;
+                    continue;
+                }
+                good += lot.Grams;
+                if (s.Good == g) usable.Add(lot);
+                else
+                {
+                    // A narrower product can be assigned to an explicitly compatible consumption class.
+                    State.Reclassified[s.Good] -= lot.Grams;
+                    State.Reclassified[g] += lot.Grams;
+                    usable.Add(lot with { GoodId = Config.Goods[g].Id, Expires = BestBefore(lot, s.Good) });
+                }
+            }
+            line.ReceivedGrams += good;
+            line.LostGrams += s.Grams - good;
+            if (line.ReceivedGrams + line.LostGrams == line.Grams)
+                line.State = line.LostGrams == 0 ? LineState.Received : LineState.WrittenOff;
             switch (s.BuyerKind)
             {
                 case BuyerKind.Depot:
                     var depot = State.Fleet!;
                     depot.InTransit -= s.Grams;
-                    foreach (var lot in s.Lots) AddStock(depot.Stock, depot.Lots, s.Good, lot);
+                    foreach (var lot in usable) AddStock(depot.Stock, depot.Lots, g, lot);
                     break;
                 case BuyerKind.Foreign:
-                    State.Neighbors[(int)s.BuyerId].ImportedKg += s.Grams/1000;
-                    State.Neighbors[(int)s.BuyerId].Imported[s.Good] += s.Grams;
-                    State.Consumed[s.Good] += s.Grams;
+                    State.Neighbors[(int)s.BuyerId].ImportedKg += good / 1000;
+                    State.Neighbors[(int)s.BuyerId].Imported[g] += good;
+                    State.Consumed[g] += good;
                     break;
                 case BuyerKind.City:
-                {
                     var c = CityById(s.BuyerId)!;
-                    c.InTransit[s.Good] -= s.Grams;
-                    long arrived = 0;
-                    foreach (var lot in s.Lots)
-                        if (Expired(lot, s.Good)) Spoil(s.Good, lot.Grams); else { AddStock(c.Stock, c.Lots, s.Good, lot); arrived += lot.Grams; }
-                    Receive(c, s.Good, s.Grams, arrived);
+                    c.InTransit[g] -= s.Grams;
+                    foreach (var lot in usable) AddStock(c.Stock, c.Lots, g, lot);
+                    Receive(c, g, s.FamilyShares, good);
                     break;
-                }
                 case BuyerKind.Enterprise:
-                {
                     var e = State.Enterprises.First(x => x.Id == s.BuyerId);
-                    e.InTransit[s.Good] -= s.Grams;
-                    foreach (var lot in s.Lots)
-                        if (Expired(lot, s.Good)) { Spoil(s.Good, lot.Grams); e.SpoilageCostToday += lot.Cost; }
-                        else AddStock(e.Stock, e.Lots, s.Good, lot);
+                    e.InTransit[g] -= s.Grams;
+                    e.SpoilageCostToday += losses;
+                    foreach (var lot in usable) AddStock(e.Stock, e.Lots, g, lot);
                     break;
-                }
                 case BuyerKind.Project:
-                {
                     var p = State.Projects.First(x => x.Id == s.BuyerId);
-                    p.SteelInTransit -= s.Grams; p.SteelDelivered += s.Grams;
-                    p.Order!.Lines[s.OrderLine - 1].State = LineState.Received;
-                    p.Lots.AddRange(s.Lots);
+                    p.SteelInTransit -= s.Grams;
+                    p.SteelDelivered += good;
+                    p.Lots.AddRange(usable);
                     break;
-                }
             }
         }
         State.Shipments.RemoveAll(s => s.ArriveHour <= State.Hour);

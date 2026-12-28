@@ -167,11 +167,12 @@ public sealed partial class ColonyWorld
     }
 
     /// <summary>Delivered cargo leaves the orders and fills the larders of those who paid for it; part of it may have spoiled.</summary>
-    private static void Receive(City city, int g, long ordered, long arrived)
+    private static void Receive(City city, int g, long[] shares, long arrived)
     {
+        long ordered = shares.Sum();
         long[] claims = city.Families.Select(f => f.Ordered[g]).ToArray();
         if (claims.Sum() < ordered) return; // Settled by the next reconciliation.
-        long[] parts = Split(ordered, claims), got = Split(arrived, parts);
+        long[] parts = shares.Zip(claims).All(x => x.First <= x.Second) ? shares : Split(ordered, claims), got = Split(arrived, parts);
         for (int i = 0; i < FamilyCount; i++) { city.Families[i].Ordered[g] -= parts[i]; city.Families[i].Stock[g] += got[i]; }
     }
 

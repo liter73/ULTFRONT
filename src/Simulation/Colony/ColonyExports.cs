@@ -81,9 +81,11 @@ public sealed partial class ColonyWorld
                 long wanted = (long)(needs[g] * ForeignAppetite(g, delivered)) - bought[g];
                 long affordable = (long)(budget * 1000.0 / delivered);
                 long amount = Math.Min(Math.Min(wanted, affordable), Math.Min(Surplus(seller, g), RoadRoom(route))) / 1000 * 1000;
+                var terms = OpenOrder(BuyerKind.Foreign, index, n.Center, g, amount, budget, Capital.Id);
+                amount = Math.Min(amount, Eligible(new Seller(seller), g, terms, Hour + route.Hours)) / 1000 * 1000;
                 if (amount <= 0) continue;
                 long pay = Value(amount, seller.Price[g]), fee = TransportFee(amount, route);
-                Settle(g, new Buyer { Kind = BuyerKind.Foreign, Id = index, Position = n.Center, Account = Ledger.Galaxy, Demand = amount },
+                Settle(g, new Buyer { Order = terms, Kind = BuyerKind.Foreign, Id = index, Position = n.Center, Account = Ledger.Galaxy, Demand = amount },
                     new Seller(seller), route, amount, seller.Price[g], pay, fee);
                 bought[g] += amount;
                 budget = Math.Max(0, budget - pay - fee);

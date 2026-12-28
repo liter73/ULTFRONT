@@ -10,6 +10,8 @@ public sealed class Region
 {
     public long Id { get; set; }
     public string Name { get; set; } = "";
+    public Procurement Policy { get; set; }
+    public List<LocalTrade> Markets { get; set; } = [];
     public Priority Priority { get; set; }
     public int DailyAid { get; set; }
     public long PaidYesterday { get; set; }

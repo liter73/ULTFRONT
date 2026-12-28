@@ -5,31 +5,48 @@ using System.Text.Json.Serialization;
 
 namespace Ultfront.Simulation.Colony;
 
-public enum SupplyWait { None, Stock, Money, Held, Capacity, Truck, Driver, Fuel, Loading }
-public enum LineState { Reserved, Shipped, Received, Released }
+public enum SupplyWait { None, Stock, Money, Held, Capacity, Truck, Driver, Fuel, Loading, Quality, Expiry, Deadline, Policy, Ramp, Terminal, Crossing, Workshop, Access }
+public enum LineState { Reserved, Shipped, Received, Released, WrittenOff }
 
-/// <summary>One steel order per project. Its ID, destination, quantity and escrow belong to that project.
-/// The one-based line number is stable even when two reservations split the same production lot.</summary>
-public sealed class SteelOrder
+/// <summary>Physical demand. A line identifies a particular allocation independently of the source lot.</summary>
+public sealed class GoodsOrder
 {
-    public long? PlacedHour { get; set; }
+    public long Id { get; init; }
+    public long PlacedHour { get; init; }
+    public long Deadline { get; set; }
+    public long Budget { get; set; }
+    public long BuyerId { get; init; }
+    public BuyerKind Kind { get; init; }
+    public long CityId { get; init; }
+    public Dir Address { get; init; }
+    public int Good { get; init; }
+    public long Grams { get; init; }
+    public long Supplier { get; set; }
+    public int MinQuality { get; set; }
+    public int FreshHours { get; set; }
+    public bool HardDeadline { get; set; }
     public bool Hold { get; set; }
     public SupplyWait Wait { get; set; }
-    public List<SteelLine> Lines { get; set; } = [];
-    [JsonIgnore] public IEnumerable<SteelLine> Pending => Lines.Where(l => l.State == LineState.Reserved);
+    public List<OrderLine> Lines { get; set; } = [];
+    [JsonIgnore] public IEnumerable<OrderLine> Pending => Lines.Where(l => l.State == LineState.Reserved);
     [JsonIgnore] public long ReservedGrams => Pending.Sum(l => l.Grams);
     [JsonIgnore] public long ReservedCost => Pending.Sum(l => checked(l.PricePaid + l.Fee));
 }
 
-public sealed class SteelLine
+public sealed class OrderLine
 {
+    public int SoldGood { get; init; }
+    public long FreightPaymentId { get; set; }
+    public long ReceivedGrams { get; set; }
+    public long LostGrams { get; set; }
+    public long[] LotIds { get; set; } = [];
     public long TripId { get; set; }
     public LineState State { get; set; }
     public long SellerId { get; init; }
     public long Grams { get; init; }
     public long UnitPrice { get; init; }
     public long PricePaid { get; init; }
-    public long Fee { get; init; }
+    public long Fee { get; set; }
     public List<StockLot> Lots { get; set; } = [];
     public long PaymentId { get; set; }
     public long ShipmentId { get; set; }
@@ -59,24 +76,25 @@ public sealed partial class ColonyWorld
 
     // The existing project account already holds the money. Earmark only the free portion,
     // excluding work and all previous quotes. The single writer publishes the lot and money together.
-    private SteelLine ReserveSteel(Project p, Seller seller, long grams, long price, long pay, long fee)
+    private OrderLine ReserveSteel(Project p, Seller seller, long grams, long price, long pay, long fee)
     {
         var order = p.Order!;
         long cash = State.Ledger.Balance(Ledger.ProjectAccount(p.Id)) - (p.WorkCost - p.WorkPaid) - order.ReservedCost;
         if (grams <= 0 || grams > OpenGrams(p) || grams > seller.Stock(steel) || checked(pay + fee) > cash)
             throw new InvalidOperationException("Steel reservation exceeds order, inventory or escrow.");
-        var line = new SteelLine
+        var line = new OrderLine
         {
-            SellerId = seller.Id, Grams = grams, UnitPrice = price, PricePaid = pay, Fee = fee,
-            Lots = seller.Firm is { } e ? TakeStock(e.Stock, e.Lots, steel, grams) : TakeSteel(seller.Site!, grams)
+            SoldGood = steel, SellerId = seller.Id, Grams = grams, UnitPrice = price, PricePaid = pay, Fee = fee,
+            Lots = seller.Firm is { } e ? TakeStock(e.Stock, e.Lots, steel, grams, l => Qualifies(l, steel, order, Hour + RouteFor(e.Position, p.Position).Hours)) : TakeSteel(seller.Site!, grams)
         };
+        order.Budget = Math.Max(order.Budget, order.Lines.Where(x => x.State != LineState.Released).Sum(x => x.PricePaid + x.Fee) + pay + fee);
         order.Lines.Add(line);
         order.Wait = order.Hold ? SupplyWait.Held : SupplyWait.None;
         return line;
     }
 
     // Liquidation lots go directly to dispatch and can never be held across hours.
-    private void ReleaseSteel(SteelLine line)
+    private void ReleaseSteel(OrderLine line)
     {
         if (line.State != LineState.Reserved) return;
         if (line.TripId != 0) AbortPickup(line);

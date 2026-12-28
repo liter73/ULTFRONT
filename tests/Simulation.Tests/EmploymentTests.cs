@@ -132,9 +132,13 @@ public sealed class EmploymentTests
         var cargo = new List<StockLot>();
         var stock = new long[world.Config.Goods.Length];
         world.Inflow(stock, cargo, iron, 60_000_000);
+        long orderId = world.State.NextOrderId++;
+        world.State.Orders.Add(new GoodsOrder { Id = orderId, Good = iron, Grams = 60_000_000, BuyerId = mill.Id, Kind = BuyerKind.Enterprise,
+            PlacedHour = world.Hour, Address = mill.Position, Lines = [new OrderLine { SoldGood = iron, Grams = 60_000_000,
+                ShipmentId = 1_000_000, State = LineState.Shipped, ArrivalHour = world.Hour + 100 }] });
         world.State.Shipments.Add(new Shipment
         {
-            Id = 1_000_000, Good = iron, Grams = 60_000_000, Lots = cargo, BuyerKind = BuyerKind.Enterprise, BuyerId = mill.Id, DepartHour = world.Hour,
+            OrderId = orderId, OrderLine = 1, Need = iron, Id = 1_000_000, Good = iron, Grams = 60_000_000, Lots = cargo, BuyerKind = BuyerKind.Enterprise, BuyerId = mill.Id, DepartHour = world.Hour,
             ArriveHour = world.Hour + 100, From = world.Capital.Position, To = mill.Position, Galactic = true
         });
         mill.InTransit[iron] += 60_000_000;

@@ -121,6 +121,17 @@ public partial class ColonyView
             Run(w=>w.Govern(region.Id,policy,amount,title),ok=>{if(ok) Select(ColonyPick.Area,cityId);});
         }));
         page.AddChild(MakeButton("Все регионы",OpenAtlas));
+        MarketView Market(ColonySnapshot s) => s.Markets.First(m => m.Region == Find(s).Id);
+        var market = Tab("Рынок", s => "Цена товара + доставка, кр/т · нехватка в кг\n" +
+            string.Join("\n", Market(s).Quotes.Select(q => $"{s.Goods[q.Good].Name} · {q.Price} + {q.Freight} · " +
+                (q.Age is long age ? $"{age} ч назад" : "оценка") + (q.Shortage > 0 ? $" · нет {q.Shortage / 1000m:0.##}" : ""))));
+        var purchase = new OptionButton();
+        foreach (var label in new[] { "Цена с доставкой", "Только свой регион", "Быстрая доставка", "Разрешить аналоги", "Нефть только извне", "Срочный рейс" })
+            purchase.AddItem(label);
+        purchase.Selected = (int)Market(world).Policy;
+        purchase.ItemSelected += i => Run(w => w.SetProcurement(region.Id, (Procurement)i));
+        market.AddChild(purchase);
+        market.MoveChild(purchase, 0);
         var borders=Tab("Границы",s=>$"Состав региона\n{string.Join(", ",s.Cities.Where(c=>Find(s).Cities.Contains(c.Id)).Select(c=>c.Name))}\n\nПеревести «{city.Name}» в другой регион. Если последний город уходит, прежний регион упраздняется.");
         void Transfer(long target) => Run(w=>w.MoveCity(cityId,target),ok=>{if(ok) Select(ColonyPick.Area,cityId);});
         foreach(var r in world.Atlas.Regions.Where(r=>r.Id!=region.Id))

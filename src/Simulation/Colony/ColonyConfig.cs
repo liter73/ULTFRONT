@@ -13,6 +13,8 @@ public enum ResourceGroup { Basic, Moderate, Rare }
 
 public sealed record GoodDefinition(string Id, string Name, GoodKind Kind, long? GalacticPrice)
 {
+    public int MinimumQuality { get; init; }
+    public int FreshHours { get; init; }
     public int ShelfLifeHours { get; init; }
 }
 /// <summary>How many basins of a resource a planet has and how rich their plots are (tonnes per plot, edge to centre).
@@ -26,6 +28,7 @@ public sealed record BasinSize(string Name, int Weight, double MinKm, double Max
 public sealed record LandRules(double PlotKm, double MinGapKm, BasinSize[] Sizes, int LandValueDays, int UpgradeCostPermille, int StartMineLevel);
 /// <summary>Taking buildings apart: steel that survives, cost and time as shares of construction, days to sell what is left (docs/rules/colony-economy.md).</summary>
 public sealed record DemolitionRules(int SteelRecoveryPermille, int CostPermille, int HoursPermille, int SaleDays);
+public sealed record Substitute(string Use, string Need, string Instead);
 public sealed record Flow(string Good, long Kg);
 public sealed record RenewableRule(long CapacityKg, long RegrowthKgPerHour, bool Forest);
 public sealed record EnterpriseType(string Id, string Name, EnterpriseSite Site, string? Resource, long Workers,
@@ -83,6 +86,7 @@ public sealed record ColonyConfig(int SchemaVersion, string Units, ulong Seed, d
     NeedDefinition[] Needs, TierDefinition[] Tiers, CityRules City, TransportRules Transport, MarketRules Market,
     FiscalRules Fiscal, InvestorRules Investors, SocietyRules Society, PopulationRules Population, FinanceRules Finance, GalacticRules Galactic, NeighborRules Neighbors, StartRules Start, int[] Speeds)
 {
+    public Substitute[] Substitutes { get; init; } = [];
     public bool NaturalLandscape { get; init; } = true;
     public PlanetClimate Climate { get; init; } = new();
     [JsonIgnore] public EconomicCatalog Catalog { get; init; } = null!;
@@ -146,13 +150,17 @@ public sealed record ColonyConfig(int SchemaVersion, string Units, ulong Seed, d
         Require(Goods is { Length: > 0 } && Goods.Select(g => g.Id).Distinct().Count() == Goods.Length, "goods must be unique.");
         foreach (var g in Goods)
             Require(!string.IsNullOrWhiteSpace(g.Id) && !string.IsNullOrWhiteSpace(g.Name) &&
-                (g.GalacticPrice is null || g.GalacticPrice > 0) && g.ShelfLifeHours >= 0, $"good {g.Id}: invalid price or shelf life.");
+                (g.GalacticPrice is null || g.GalacticPrice > 0) && g.ShelfLifeHours >= 0 && g.MinimumQuality is >= 0 and <= 1000 && g.FreshHours >= 0, $"good {g.Id}: invalid price or shelf life.");
         foreach (var g in Goods.Where(g => g.Kind == GoodKind.Service))
             Require(g.GalacticPrice is null && g.ShelfLifeHours == 0 && Basins.All(b => b.Good != g.Id) &&
                 City.ColonistStock.Concat(Start.Stock).All(f => f.Good != g.Id), $"service {g.Id} cannot be imported, mined or stocked.");
         Require(Catalog is not null, "economic catalog is required.");
         Catalog.Validate(Goods);
         var goods = Goods.Select(g => g.Id).ToHashSet();
+        foreach (var alt in Substitutes)
+            Require(alt.Need != alt.Instead && Goods.Count(g => (g.Id == alt.Need || g.Id == alt.Instead) && g.Kind != GoodKind.Service) == 2 &&
+                (alt.Use == "household" ? Needs.Any(n => n.Good == alt.Need) :
+                Enterprises.Any(e => e.Id == alt.Use && e.Inputs.Any(i => i.Good == alt.Need))), "invalid substitution");
         Require(Basins.Select(d => d.Good).Distinct().Count() == Basins.Length, "one basin rule per good.");
         foreach (var d in Basins)
             Require(goods.Contains(d.Good) && d.MinCount >= 1 && d.MaxCount >= d.MinCount && d.MaxCount <= 50 &&

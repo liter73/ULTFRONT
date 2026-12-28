@@ -103,7 +103,7 @@ public sealed partial class ColonyWorld
 
     private bool FleetOrder(Project? site) => State.Fleet != null && site is { Owner: Owner.State };
 
-    private bool AssignTruck(Project p, SteelLine line, Seller seller, Route route)
+    private bool AssignTruck(Project p, OrderLine line, Seller seller, Route route)
     {
         var depot = State.Fleet!;
         var order = p.Order!;
@@ -138,7 +138,7 @@ public sealed partial class ColonyWorld
         return true;
     }
 
-    private void AbortPickup(SteelLine line)
+    private void AbortPickup(OrderLine line)
     {
         var trip = State.Fleet!.Trips.Single(t => t.Id == line.TripId);
         trip.Aborted = true;

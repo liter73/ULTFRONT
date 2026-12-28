@@ -66,6 +66,15 @@ public sealed partial class ColonyView
                     steel += $"\nОплачено за перевозку {Cr(supply.Freight)}";
                     steel += supply.Wait switch
                     {
+                        SupplyWait.Quality => "\nПартии ниже требуемого качества",
+                        SupplyWait.Expiry => "\nСрок хранения истечёт до приёмки",
+                        SupplyWait.Policy => "\nНет предложений по условиям закупки",
+                        SupplyWait.Deadline => "\nНет доставки в срок. Измените условия.",
+                        SupplyWait.Ramp => "\nРампа занята",
+                        SupplyWait.Terminal => "\nОчередь на терминале",
+                        SupplyWait.Crossing => "\nПереправа занята или не построена",
+                        SupplyWait.Workshop => "\nТранспорт в ремонте",
+                        SupplyWait.Access => "\nНет доступного подъезда",
                         SupplyWait.Held => "\nОтгрузка приостановлена заказчиком",
                         SupplyWait.Stock => "\nУ поставщиков нет свободной стали",
                         SupplyWait.Money => "\nНа закупку и доставку не хватает средств",
@@ -93,7 +102,37 @@ public sealed partial class ColonyView
         });
         overview.AddChild(hold);
         overview.AddChild(GiveUpButton = CancelButton("стройку", s => Find(s) is { } p && CanGiveUp(p) ? p : null));
-        if (Find(Latest.World) is { Owner: SimOwner.State, Supply: not null }) BuildDepotTab();
+        if (Find(Latest.World) is { Owner: SimOwner.State, Supply: { } initial })
+        {
+            var terms = Tab("Заказ", s =>
+            {
+                if (Find(s)?.Supply is not { } o) return null;
+                long h = o.Deadline - s.Hour;
+                return $"Заказ №{o.OrderId} · качество от {o.MinQuality / 10.0:0.#}%\n" +
+                    (o.Strict ? $"Срок через {h} ч" : "Срок гибкий") + "\n" +
+                    string.Join("\n", o.Sellers.Select(e => $"№{e.Id} · {N(e.AvailableKg)} кг · {e.Quality / 10.0:0.#}%\n" +
+                    $"{e.Price} кр/т + доставка {e.Fee / 1000m:0.00} кр/т · в пути {e.Hours} ч"));
+            });
+            var suppliers = new OptionButton();
+            suppliers.AddItem("Автовыбор поставщика");
+            foreach (var e in initial.Sellers) suppliers.AddItem($"№{e.Id} · {e.Name}");
+            suppliers.Selected = 1 + Array.FindIndex(initial.Sellers, e => e.Id == initial.Supplier);
+            terms.AddChild(suppliers);
+            terms.AddChild(Text("Срок в часах от сейчас · 0 без ограничения"));
+            var hours = new SpinBox { MaxValue = 8760, Value = initial.Strict ? Math.Max(0, initial.Deadline - Latest.World.Hour) : 0 };
+            terms.AddChild(hours);
+            terms.AddChild(Text("Минимальное качество, %"));
+            var quality = new SpinBox { MaxValue = 100, Value = initial.MinQuality / 10.0 };
+            terms.AddChild(quality);
+            terms.AddChild(MakeButton("Пересчитать резерв", () =>
+            {
+                long seller = suppliers.Selected == 0 ? 0 : initial.Sellers[suppliers.Selected - 1].Id;
+                long window = (long)hours.Value;
+                int minimum = (int)(10 * quality.Value);
+                Run(w => w.SetSteelTerms(id, seller, window == 0 ? 0 : w.Hour + window, minimum));
+            }));
+            BuildDepotTab();
+        }
     }
 
     private void BuildDepotTab()

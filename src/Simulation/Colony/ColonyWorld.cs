@@ -143,7 +143,7 @@ public sealed partial class ColonyWorld
         State.TradedToday = Goods(); State.TradedValueToday = Goods(); State.TradedYesterday = Goods();
         State.ImportedToday = Goods(); State.ImportedYesterday = Goods();
         State.ExternalInflow = Goods(); State.Consumed = Goods(); State.Produced = Goods();
-        State.Spoiled = Goods();
+        State.Spoiled = Goods(); State.Reclassified = Goods();
         State.StateIncomeLog = new long[Config.Society.InfluenceWindowDays];
         State.JournalBase = new long[SectorCount];
         State.CatalogVersion = Config.Catalog.Version;
@@ -308,7 +308,7 @@ public sealed partial class ColonyWorld
             Id = NextId(), Kind = kind, Type = type, Name = name, Owner = owner, Position = at, End = end, Cell = cell,
             SteelRequired = steelGrams, HoursLeft = hours, HoursTotal = hours, WorkCost = workCost, CityId = cityId
         };
-        if (steelGrams > 0) project.Order = new SteelOrder { PlacedHour = Hour };
+        if (steelGrams > 0) project.Order = OpenOrder(BuyerKind.Project, project.Id, at, steel, steelGrams, total - workCost, cityId);
         State.Projects.Add(project);
         Pay(ownerAccount, Ledger.ProjectAccount(project.Id), total, MoneyReason.ConstructionReserve);
         return new(true, $"Стройка начата: {name}.");
@@ -435,7 +435,7 @@ public sealed partial class ColonyWorld
             if (State.Fleet is { } depot) held = checked(held + depot.Stock[g]);
             foreach (var s in State.Shipments) if (s.Good == g) held = checked(held + s.Grams);
             if (g == steel) foreach (var p in State.Projects) held = checked(held + p.SteelDelivered + (p.Order?.ReservedGrams ?? 0));
-            long expected = checked(State.ExternalInflow[g] + State.Produced[g] - State.Consumed[g]);
+            long expected = checked(State.ExternalInflow[g] + State.Produced[g] - State.Consumed[g] + State.Reclassified[g]);
             if (held != expected) throw new InvalidOperationException($"Good {Config.Goods[g].Id}: {held} g held, {expected} g expected.");
             long inTransit = 0;
             foreach (var c in State.Cities) inTransit += c.InTransit[g];
@@ -443,7 +443,7 @@ public sealed partial class ColonyWorld
             if (State.Fleet is { } fleet && g == Config.GoodIndex("fuel")) inTransit += fleet.InTransit;
             if (g == steel) foreach (var p in State.Projects) inTransit += p.SteelInTransit;
             inTransit += State.Shipments.Where(s => s.BuyerKind == BuyerKind.Foreign && s.Good == g).Sum(s => s.Grams);
-            if (inTransit != State.Shipments.Where(s => s.Good == g).Sum(s => s.Grams))
+            if (inTransit != State.Shipments.Where(s => s.Need == g).Sum(s => s.Grams))
                 throw new InvalidOperationException($"Good {Config.Goods[g].Id}: buyers expect different cargo than is on the way.");
         }
         foreach (var b in State.Basins)
@@ -463,6 +463,7 @@ public sealed partial class ColonyWorld
         CheckJournal();
         CheckLots();
         CheckOrders();
+        CheckTrade();
         CheckFleet();
         CheckRoads();
     }

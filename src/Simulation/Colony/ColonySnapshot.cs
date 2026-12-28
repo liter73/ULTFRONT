@@ -27,7 +27,7 @@ public sealed record PlotView(int Cell, long BasinId, int Good, Owner Owner, lon
 public sealed record ProjectView(long Id, ProjectKind Kind, string Type, string Name, Owner Owner, Dir Position, Dir End, int? Cell, long? EnterpriseId,
     long SteelRequiredKg, long SteelDeliveredKg, int HoursLeft, int HoursTotal, long WorkCost, long WorkPaid, long Cash, bool Cancelled, long SaleEnds,
     SupplyView? Supply);
-public sealed record SupplyView(long ReservedKg, long TransitKg, long MissingKg, long Locked, long Freight, long? NextArrival, SupplyWait Wait, bool Hold);
+public sealed record SupplyView(long ReservedKg, long TransitKg, long MissingKg, long Locked, long Freight, long? NextArrival, SupplyWait Wait, bool Hold, long OrderId, long Deadline, bool Strict, long Supplier, int MinQuality, SellerView[] Sellers);
 public sealed record RoadView(long Id, Dir A, Dir B, double LengthKm, long FlowYesterdayKg, long CapacityKgPerHour, RoadAccess Access);
 public sealed record ShipmentView(Dir From, Dir To, int Good, long Kg, bool Galactic, bool ViaRoad, Dir Position, long HoursLeft, bool Waiting);
 /// <summary>One social category: people, shares (permille), raw influence per channel and income per source over the window
@@ -43,7 +43,7 @@ public sealed record ColonySnapshot(long Hour, long Treasury, long InvestorsCash
     long StateIncomeYesterday, long StateSpendingYesterday, long ImportSpendYesterday, long Population,
     GoodView[] Goods, CityView[] Cities, EnterpriseView[] Enterprises, BasinView[] Basins, PlotView[] Plots, ProjectView[] Projects,
     RoadView[] Roads, int ShipmentCount, ShipmentView[] Shipments, ColonyEvent[] Events, double PlanetRadiusKm, int GridSize,
-    SocietyView Society, FinanceView Finance, Atlas Atlas, FluidFrame Environment, PopulationView People, FleetView Fleet)
+    SocietyView Society, FinanceView Finance, Atlas Atlas, FluidFrame Environment, PopulationView People, FleetView Fleet, MarketView[] Markets)
 {
     /// <summary>Plot state for any cell of a basin: the changed plots list first, else untouched state land.</summary>
     public PlotView? Plot(int cell)
@@ -147,7 +147,13 @@ public sealed partial class ColonyWorld
             s.Ledger.Balance(Ledger.ProjectAccount(p.Id)), p.Cancelled, p.SaleEnds,
             p.Order is { } o ? new SupplyView(Kg(o.ReservedGrams), Kg(p.SteelInTransit), Kg(OpenGrams(p)), o.ReservedCost,
                 o.Lines.Where(l => l.State is LineState.Shipped or LineState.Received).Sum(l => l.Fee),
-                o.Lines.Where(l => l.State == LineState.Shipped).Min(l => (long?)l.ArrivalHour), o.Wait, o.Hold) : null)).ToArray();
+                o.Lines.Where(l => l.State == LineState.Shipped).Min(l => (long?)l.ArrivalHour), o.Wait, o.Hold, o.Id, o.Deadline, o.HardDeadline, o.Supplier, o.MinQuality,
+                State.Enterprises.Where(e => e.Price[steel] > 0 && !e.Closing).Select(e =>
+                {
+                    var route = RouteFor(e.Position, p.Position);
+                    return new SellerView(e.Id, types[e.Type].Name, Kg(e.Stock[steel]), e.Price[steel],
+                        LotQuality(e.Lots.Where(l => l.GoodId == "steel")), route.Hours, TransportFee(1_000_000, route));
+                }).ToArray()) : null)).ToArray();
         var roads = s.Roads.Select(r => new RoadView(r.Id, Node(r.A).Position, Node(r.B).Position, r.LengthKm, Kg(r.FlowYesterday),
             Config.Transport.RoadCapacityKgPerHour, RoadStatus(r))).ToArray();
         var shipments = s.Shipments.Where(x => x.Grams >= 1000).Take(SnapshotShipmentLimit)
@@ -155,6 +161,6 @@ public sealed partial class ColonyWorld
         return new ColonySnapshot(s.Hour, s.Ledger.Balance(Ledger.Treasury), s.Ledger.Balance(Ledger.Investors),
             s.StateIncomeYesterday, s.StateSpendingYesterday, s.ImportSpendYesterday, s.Cities.Sum(c => c.Population),
             goods, cities, enterprises, basinViews, changed.ToArray(), projects, roads, s.Shipments.Count, shipments, s.Events.ToArray(), Config.PlanetRadiusKm, Grid.Size,
-            SocietyPicture(), Finance(), AtlasView(), s.Environment!, PopulationPicture(), FleetPicture());
+            SocietyPicture(), Finance(), AtlasView(), s.Environment!, PopulationPicture(), FleetPicture(), LocalMarkets());
     }
 }

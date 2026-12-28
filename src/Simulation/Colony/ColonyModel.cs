@@ -247,7 +247,7 @@ public sealed class Project
 {
     public long RepairRoadId { get; set; }
     public double RoadWorkKm { get; set; }
-    public SteelOrder? Order { get; set; }
+    public GoodsOrder? Order { get; set; }
     public List<StockLot> Lots { get; set; } = [];
     public long Id { get; set; }
     public ProjectKind Kind { get; set; }
@@ -299,6 +299,9 @@ public sealed record JourneyLeg(Dir From, Dir To, double Start, double End, long
 public sealed class Shipment
 {
     public long TripId { get; set; }
+    public int Need { get; set; }
+    public long OrderId { get; set; }
+    public long[] FamilyShares { get; set; } = [];
     public int OrderLine { get; set; }
     public List<StockLot> Lots { get; set; } = [];
     public long Id { get; set; }
@@ -326,6 +329,9 @@ public sealed class ColonyState
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
     /// <summary>Zero identifies older saves written before the reference catalog was introduced.</summary>
     public int CatalogVersion { get; set; }
+    public long NextOrderId { get; set; } = 1;
+    public List<GoodsOrder> Orders { get; set; } = [];
+    public long[] Reclassified { get; set; } = [];
     public long NextLotId { get; set; } = 1;
     public long[] Spoiled { get; set; } = [];
     /// <summary>Unmet demand per good that buyers could pay for, grams per day.</summary>

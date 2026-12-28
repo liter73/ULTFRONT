@@ -11,8 +11,8 @@
     {"id":"copper","name":"Медь","kind":"resource","galacticPrice":330},
     {"id":"gold","name":"Золото","kind":"resource","galacticPrice":15000},
     {"id":"tungsten","name":"Вольфрам","kind":"resource","galacticPrice":3000},
-    {"id":"food","name":"Продовольствие","kind":"food","galacticPrice":null,"shelfLifeHours":240},
-    {"id":"steel","name":"Сталь","kind":"processed","galacticPrice":null},
+    {"id":"food","name":"Продовольствие","kind":"food","galacticPrice":null,"shelfLifeHours":240,"freshHours":1},
+    {"id":"steel","name":"Сталь","kind":"processed","galacticPrice":null,"minimumQuality":100},
     {"id":"fuel","name":"Топливо","kind":"processed","galacticPrice":null},
     {"id":"goods","name":"Товары","kind":"processed","galacticPrice":null},
     {"id":"luxury","name":"Предметы роскоши","kind":"processed","galacticPrice":null},
@@ -90,6 +90,10 @@
     "minDistanceKm": 60, "commuteKm": 60, "laborSharePermille": 600,
     "maxGrowthBpPerDay": 50, "maxDeclineBpPerDay": 80, "growthThresholdPermille": 800
   },
+  "substitutes": [
+    {"use":"household","need":"food","instead":"bread"},
+    {"use":"bakery","need":"coal","instead":"fuel"}
+  ],
   "transport": {
     "offroadPerTonneKm": 300, "roadPerTonneKm": 30, "offroadKmh": 15, "roadKmh": 60,
     "roadCapacityKgPerHour": 50000, "roadCostPerKm": 50, "roadSteelKgPerKm": 30, "roadBuildHoursPer100Km": 48,

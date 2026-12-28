@@ -5,7 +5,7 @@ using System.Linq;
 namespace Ultfront.Simulation.Colony;
 
 /// <summary>One piece of a homogeneous batch. Splits retain the batch ID, date and source; cost follows the mass.</summary>
-public sealed record StockLot(long Id, string GoodId, long Grams, long BornHour, long OriginId, int QualityPermille, long Cost);
+public sealed record StockLot(long Id, string GoodId, long Grams, long BornHour, long OriginId, int QualityPermille, long Cost, long? Expires = null);
 public sealed record ProductionRun(long Hour, StockLot[] Inputs, StockLot[] Outputs, long Labor, long Materials, long Depreciation, long WasteGrams);
 
 public sealed partial class ColonyWorld
@@ -20,16 +20,18 @@ public sealed partial class ColonyWorld
         lots.Add(lot);
     }
 
-    internal List<StockLot> TakeStock(long[] stock, List<StockLot> lots, int good, long grams)
+    internal List<StockLot> TakeStock(long[] stock, List<StockLot> lots, int good, long grams, Func<StockLot, bool>? eligible = null)
     {
         if (grams < 0 || grams > stock[good]) throw new InvalidOperationException("Insufficient stock.");
+        if (eligible != null && lots.Where(l => l.GoodId == Config.Goods[good].Id && eligible(l)).Sum(l => l.Grams) < grams)
+            throw new InvalidOperationException("Insufficient eligible inventory.");
         var result = new List<StockLot>();
         string id = Config.Goods[good].Id;
         long remaining = grams;
         for (int i = 0; i < lots.Count && remaining > 0;)
         {
             var lot = lots[i];
-            if (lot.GoodId != id) { i++; continue; }
+            if (lot.GoodId != id || eligible != null && !eligible(lot)) { i++; continue; }
             long take = Math.Min(remaining, lot.Grams);
             long cost = (long)((Int128)lot.Cost * take / lot.Grams);
             result.Add(lot with { Grams = take, Cost = cost });
@@ -70,7 +72,7 @@ public sealed partial class ColonyWorld
     }
 
     private bool Expired(StockLot lot, int good) =>
-        Config.Goods[good].ShelfLifeHours is int life && life > 0 && Hour - lot.BornHour >= life;
+        lot.Expires <= Hour || Config.Goods[good].ShelfLifeHours is int life && life > 0 && Hour - lot.BornHour >= life;
 
     private void Spoil(int good, long grams)
     {
