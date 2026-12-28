@@ -192,6 +192,7 @@ public sealed partial class ColonyWorld
 
     private sealed class Buyer
     {
+        public Project? Site;
         public BuyerKind Kind;
         public long Id;
         public Dir Position;
@@ -226,6 +227,7 @@ public sealed partial class ColonyWorld
     /// </summary>
     private void TradeHour()
     {
+        DispatchReservations();
         var buyers = new List<Buyer>();
         for (int g = 0; g < goodCount; g++)
         {
@@ -294,9 +296,10 @@ public sealed partial class ColonyWorld
             foreach (var p in State.Projects)
             {
                 if (p.Cancelled) continue;
-                long want = p.SteelRequired - p.SteelDelivered - p.SteelInTransit;
+                long want = OpenGrams(p);
                 if (want > 0) buyers.Add(new Buyer { Kind = BuyerKind.Project, Id = p.Id, Position = p.Position, Account = Ledger.ProjectAccount(p.Id), Demand = want,
-                    Sponsor = p.Owner == Owner.State ? Ledger.Treasury : Ledger.Investors, Reserved = p.WorkCost - p.WorkPaid });
+                    Site = p, Sponsor = p.Owner == Owner.State ? Ledger.Treasury : Ledger.Investors,
+                    Reserved = p.WorkCost - p.WorkPaid + p.Order!.ReservedCost });
             }
     }
 
@@ -323,12 +326,15 @@ public sealed partial class ColonyWorld
 
     private void Buy(int g, Buyer buyer, List<Seller> sellers, long? galactic)
     {
+        var order = buyer.Site?.Order;
         for (int round = 0; round < 6 && buyer.Demand > 0; round++)
         {
             Seller? best = null; Route? bestRoute = null; double bestDelivered = double.MaxValue;
             foreach (var s in sellers)
             {
                 if (s.Stock(g) == 0 || s.Id == buyer.Exclude) continue;
+                if (order is not null && ((order.Hold && s.Leaving) ||
+                    (s.Firm?.Lots ?? s.Site!.Lots).Any(l => l.GoodId == Config.Goods[g].Id && Expired(l, g)))) continue;
                 var route = Usable(RouteFor(s.Position, buyer.Position), s.Position, buyer.Position);
                 double delivered = s.Price(g) + route.CostPerKg;
                 if (delivered < bestDelivered) { best = s; bestRoute = route; bestDelivered = delivered; }
@@ -341,7 +347,11 @@ public sealed partial class ColonyWorld
                 if (delivered < bestDelivered) { best = null; bestRoute = galacticRoute; bestDelivered = delivered; }
                 else galacticRoute = null;
             }
-            if (bestRoute is null) return;
+            if (bestRoute is null)
+            {
+                if (order is not null) order.Wait = order.Hold ? SupplyWait.Held : SupplyWait.Stock;
+                return;
+            }
             bool fromGalaxy = galacticRoute is not null;
             long price = fromGalaxy ? galactic!.Value : best!.Price(g);
             long available = fromGalaxy ? long.MaxValue : best!.Stock(g);
@@ -362,8 +372,23 @@ public sealed partial class ColonyWorld
                 if (pay + fee <= cash) break;
                 grams = (long)((Int128)grams * cash / (pay + fee)) - 1;
             }
-            if (grams <= 0) return;
-            Settle(g, buyer, best, bestRoute, grams, price, pay, fee);
+            if (grams <= 0)
+            {
+                if (order is not null) order.Wait = SupplyWait.Money;
+                return;
+            }
+            SteelLine? line = null;
+            if (buyer.Site is { } site)
+            {
+                line = ReserveSteel(site, best!, grams, price, pay, fee);
+                if (order!.Hold)
+                {
+                    buyer.Reserved += pay + fee;
+                    buyer.Demand -= grams;
+                    continue;
+                }
+            }
+            Settle(g, buyer, best, bestRoute, grams, price, pay, fee, line);
         }
     }
 
@@ -371,7 +396,7 @@ public sealed partial class ColonyWorld
     private Route Usable(Route route, Dir from, Dir to,bool imported=false) =>
         route.Roads.Length > 0 && RoadRoom(route,imported) == 0 ? MakeRoute(Weighted(from, to), 0, []) : route;
 
-    private void Settle(int g, Buyer buyer, Seller? seller, Route route, long grams, long price, long pay, long fee)
+    private void Settle(int g, Buyer buyer, Seller? seller, Route route, long grams, long price, long pay, long fee, SteelLine? line = null)
     {
         City haulers;
         List<StockLot> cargo;
@@ -386,16 +411,17 @@ public sealed partial class ColonyWorld
         }
         else
         {
+            if (line is not null) line.PaymentId = State.PaymentHistory!.NextId;
             Pay(buyer.Account, seller.Firm is null ? Ledger.ProjectAccount(seller.Id) : Ledger.EnterpriseAccount(seller.Id), pay,
                 buyer.Kind == BuyerKind.Foreign ? MoneyReason.Export : MoneyReason.Sale, g, grams);
             if (seller.Firm is { } firm)
             {
-                cargo = TakeStock(firm.Stock, firm.Lots, g, grams);
+                cargo = line?.Lots ?? TakeStock(firm.Stock, firm.Lots, g, grams);
                 firm.SoldCostToday += LotCost(cargo);
                 firm.RevenueToday += pay;
                 firm.SoldToday[g] = checked(firm.SoldToday[g] + grams);
             }
-            else cargo = TakeSteel(seller.Site!, grams);
+            else cargo = line?.Lots ?? TakeSteel(seller.Site!, grams);
             haulers = CityById(seller.CityId)!;
         }
         // Haulage is paid to the carriers living in the seller's city (the galaxy's cargo is hauled from the first colony).
@@ -438,14 +464,23 @@ public sealed partial class ColonyWorld
         buyer.Demand -= grams;
         State.TradedToday[g] += grams;
         State.TradedValueToday[g] = checked(State.TradedValueToday[g] + pay);
-        State.Shipments.Add(new Shipment
+        var shipment = new Shipment
         {
             Id = NextId(), Good = g, Grams = grams, Lots = cargo, BuyerKind = buyer.Kind, BuyerId = buyer.Id,
             DepartHour = State.Hour + (seller is null ? Config.Galactic.DeliveryHours : 0),
             Path = route.Legs,
             ArriveHour = State.Hour + route.Hours + (seller is null ? Config.Galactic.DeliveryHours : 0),
             From = seller?.Position ?? Capital.Position, To = buyer.Position, ViaRoad = route.Roads.Length > 0, Galactic = seller is null
-        });
+        };
+        if (line is not null)
+        {
+            line.State = LineState.Shipped;
+            line.Lots = [];
+            line.ShipmentId = shipment.Id;
+            line.ArrivalHour = shipment.ArriveHour;
+            shipment.OrderLine = buyer.Site!.Order!.Lines.IndexOf(line) + 1;
+        }
+        State.Shipments.Add(shipment);
     }
 
     private void DeliverShipments()
@@ -483,6 +518,7 @@ public sealed partial class ColonyWorld
                 {
                     var p = State.Projects.First(x => x.Id == s.BuyerId);
                     p.SteelInTransit -= s.Grams; p.SteelDelivered += s.Grams;
+                    p.Order!.Lines[s.OrderLine - 1].State = LineState.Received;
                     p.Lots.AddRange(s.Lots);
                     break;
                 }

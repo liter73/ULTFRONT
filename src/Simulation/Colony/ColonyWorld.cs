@@ -304,6 +304,7 @@ public sealed partial class ColonyWorld
             Id = NextId(), Kind = kind, Type = type, Name = name, Owner = owner, Position = at, End = end, Cell = cell,
             SteelRequired = steelGrams, HoursLeft = hours, HoursTotal = hours, WorkCost = workCost, CityId = cityId
         };
+        if (steelGrams > 0) project.Order = new SteelOrder { PlacedHour = Hour };
         State.Projects.Add(project);
         Pay(ownerAccount, Ledger.ProjectAccount(project.Id), total, MoneyReason.ConstructionReserve);
         return new(true, $"Стройка начата: {name}.");
@@ -426,7 +427,7 @@ public sealed partial class ColonyWorld
             foreach (var c in State.Cities) held = checked(held + c.Stock[g]);
             foreach (var e in State.Enterprises) held = checked(held + e.Stock[g]);
             foreach (var s in State.Shipments) if (s.Good == g) held = checked(held + s.Grams);
-            if (g == steel) foreach (var p in State.Projects) held = checked(held + p.SteelDelivered);
+            if (g == steel) foreach (var p in State.Projects) held = checked(held + p.SteelDelivered + (p.Order?.ReservedGrams ?? 0));
             long expected = checked(State.ExternalInflow[g] + State.Produced[g] - State.Consumed[g]);
             if (held != expected) throw new InvalidOperationException($"Good {Config.Goods[g].Id}: {held} g held, {expected} g expected.");
             long inTransit = 0;
@@ -453,6 +454,7 @@ public sealed partial class ColonyWorld
         CheckSociety();
         CheckJournal();
         CheckLots();
+        CheckOrders();
     }
 
     public static JsonSerializerOptions SaveOptions() => new() { WriteIndented = false, IncludeFields = false };
@@ -567,6 +569,7 @@ public sealed partial class ColonyWorld
         // Sales were not recorded: what the staff at hand can make is the best guess.
         if (state.SchemaVersion < 13)
             foreach (var e in state.Enterprises) if (!world.InCity(e)) world.ExpectSales(e, e.Workers, world.Capacity(e));
+        if (state.SchemaVersion < 14) world.MigrateOrders();
         state.SchemaVersion = ColonyState.CurrentSchemaVersion;
         world.CheckInvariants();
         world.CheckAccountingHistory();

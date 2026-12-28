@@ -32,6 +32,8 @@ public sealed partial class ColonyWorld
         if (p is null || p.Owner != Owner.State) return CommandResult.Fail("Отменить можно только государственную стройку.");
         if (p.Cancelled) return CommandResult.Fail("Стройка уже отменена.");
         if (p.Kind == ProjectKind.Demolition) return CommandResult.Fail("Снос уже не остановить: здание разбирают.");
+        if (p.Order is { } order)
+            foreach (var line in order.Pending) ReleaseSteel(line);
         int done = p.HoursTotal - p.HoursLeft;
         if (done > 0)
         {
@@ -82,6 +84,9 @@ public sealed partial class ColonyWorld
         if (!result.Ok) return result;
         State.Projects[^1].EnterpriseId = e.Id;
         SetEnterpriseActive(id, false);
+        foreach (var site in State.Projects)
+            if (site.Order is { } order)
+                foreach (var line in order.Pending.Where(l => l.SellerId == e.Id)) ReleaseSteel(line);
         e.Closing = true;
         e.Status = EnterpriseStatus.Closing;
         // Materials bought for production are for sale now too.

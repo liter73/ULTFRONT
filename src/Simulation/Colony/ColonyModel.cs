@@ -245,6 +245,7 @@ public sealed class Enterprise
 
 public sealed class Project
 {
+    public SteelOrder? Order { get; set; }
     public List<StockLot> Lots { get; set; } = [];
     public long Id { get; set; }
     public ProjectKind Kind { get; set; }
@@ -292,6 +293,7 @@ public sealed record JourneyLeg(Dir From, Dir To, double Start, double End, long
 
 public sealed class Shipment
 {
+    public int OrderLine { get; set; }
     public List<StockLot> Lots { get; set; } = [];
     public long Id { get; set; }
     public int Good { get; set; }
@@ -312,7 +314,7 @@ public sealed record ColonyEvent(long Hour, string Text);
 /// <summary>Complete mutable world state; serialized as-is for saves and state hashes.</summary>
 public sealed class ColonyState
 {
-    public const int CurrentSchemaVersion = 13;
+    public const int CurrentSchemaVersion = 14;
     public FluidFrame? Environment { get; set; }
     public bool NaturalLandscape { get; set; }
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;

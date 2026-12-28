@@ -56,9 +56,38 @@ public sealed partial class ColonyView
                 : p.Cancelled ? "ждёт сталь, которая уже в пути"
                 : p.SteelDeliveredKg < p.SteelRequiredKg ? "закупает сталь" : $"строится, осталось {p.HoursLeft} ч";
             string steel = p.Kind == ProjectKind.Demolition ? "" : p.Cancelled ? $"\nСталь на площадке: {N(p.SteelDeliveredKg)} кг" : $"\nСталь: {N(p.SteelDeliveredKg)} из {N(p.SteelRequiredKg)} кг";
+            if (p.Supply is { } supply)
+            {
+                steel += $"\nВ пути {N(supply.TransitKg)} кг";
+                if (supply.NextArrival is { } eta) steel += $" · ближайшая поставка через {eta - s.Hour} ч";
+                if (!p.Cancelled)
+                {
+                    steel += $"\nЗабронировано {N(supply.ReservedKg)} кг на {Cr(supply.Locked)} · осталось купить {N(supply.MissingKg)} кг";
+                    steel += $"\nОплачено за перевозку {Cr(supply.Freight)}";
+                    steel += supply.Wait switch
+                    {
+                        SupplyWait.Held => "\nОтгрузка приостановлена заказчиком",
+                        SupplyWait.Stock => "\nУ поставщиков нет свободной стали",
+                        SupplyWait.Money => "\nНа закупку и доставку не хватает средств",
+                        SupplyWait.Capacity => "\nОжидание свободной дороги",
+                        _ => ""
+                    };
+                }
+            }
             return $"Заказчик: {(p.Owner == SimOwner.State ? "государство" : "частный капитал")}\nЭтап: {stage}{steel}\n" +
                 $"Работа: оплачено {Cr(p.WorkPaid)} из {Cr(p.WorkCost)}\nНа счёте стройки: {Cr(p.Cash)}";
         });
+        var hold = MakeButton("", () =>
+        {
+            if (Find(Latest.World)?.Supply is { } supply) Run(w => w.HoldSteel(id, !supply.Hold));
+        }, "При паузе завод резервирует сталь. Деньги списываются при отправке.");
+        _liveActions.Add(s =>
+        {
+            var p = Find(s);
+            hold.Visible = p is { Supply: not null } && CanGiveUp(p) && p.SteelDeliveredKg < p.SteelRequiredKg;
+            hold.Text = p?.Supply?.Hold == true ? "Разрешить отгрузку" : "Только резервировать";
+        });
+        overview.AddChild(hold);
         overview.AddChild(GiveUpButton = CancelButton("стройку", s => Find(s) is { } p && CanGiveUp(p) ? p : null));
     }
 
