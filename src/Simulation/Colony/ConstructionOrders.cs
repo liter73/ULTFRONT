@@ -117,9 +117,10 @@ public sealed partial class ColonyWorld
                 var seller = new Seller(State.Enterprises.Single(e => e.Id == line.SellerId));
                 var route = RouteFor(seller.Position, p.Position);
                 // A changed network invalidates the quote. Reoffer its stock on this hour's market.
-                if (FleetOrder(p) && TransportFee(line.Grams, route) != line.Fee) { ReleaseSteel(line); continue; }
+                bool dedicated = FleetOrder(p) || line.TripId != 0;
+                if (dedicated && (TransportFee(line.Grams, route) != line.Fee || WaterOn(route, seller.Position, p.Position))) { ReleaseSteel(line); continue; }
                 TruckTrip? trip = null;
-                if (FleetOrder(p))
+                if (dedicated)
                 {
                     if (line.TripId == 0) { AssignTruck(p, line, seller, route); continue; }
                     trip = State.Fleet!.Trips.Single(t => t.Id == line.TripId);
@@ -138,6 +139,10 @@ public sealed partial class ColonyWorld
                     if (quote == null || quote.Booking?.Room < line.Grams) continue;
                     route = quote;
                 }
+                long eta = Hour + route.Preparation + route.Hours;
+                if (order.HardDeadline && eta > order.Deadline || line.Lots.Any(l => !Qualifies(l, steel, order, eta)) ||
+                    TransportFee(line.Grams, route) != line.Fee)
+                { ReleaseSteel(line); continue; }
                 if (RoadRoom(route) < line.Grams || trip != null &&
                     (RampLeft(Capital.Hub, Hour) < line.Grams || RampLeft(CityById(p.CityId)!.Hub, trip.Arrival) < line.Grams))
                 {

@@ -7,6 +7,7 @@ namespace Ultfront.Simulation.Colony;
 /// <summary>A delivery path: off-road legs to and from the magistral network plus the roads in between.</summary>
 public sealed record Route(double OffroadKm, double RoadKm, long[] Roads, int Hours, double CostPerKg)
 {
+    internal TransferPlan? Transfer { get; init; }
     internal FreightBooking? Booking { get; init; }
     public int Preparation => Booking?.Delay ?? 0;
     public JourneyLeg[] Legs { get; init; } = [];
@@ -42,11 +43,11 @@ public sealed partial class ColonyWorld
         return node;
     }
 
-    private void AddRoad(Dir a, Dir b, double workKm)
+    private void AddRoad(Dir a, Dir b, double workKm, int bridges)
     {
         var na = NodeAt(a); var nb = NodeAt(b);
         if (na.Id == nb.Id) return;
-        State.Roads.Add(new Road { Id = NextId(), A = na.Id, B = nb.Id, LengthKm = DistanceKm(na.Position, nb.Position), WorkKm = workKm });
+        State.Roads.Add(new Road { Id = NextId(), A = na.Id, B = nb.Id, LengthKm = DistanceKm(na.Position, nb.Position), WorkKm = workKm, Bridges = bridges });
         NetworkChanged();
     }
 
@@ -176,7 +177,7 @@ public sealed partial class ColonyWorld
     {
         long start=State.Hour+route.Preparation+(imported?Config.Galactic.DeliveryHours:0);
         foreach(var leg in route.Legs)
-            if(leg.Road!=0) yield return (State.Roads.First(r=>r.Id==leg.Road),start+(long)Math.Floor(leg.Start));
+            if(leg.Road>0) yield return (State.Roads.First(r=>r.Id==leg.Road),start+(long)Math.Floor(leg.Start));
     }
 
     private long RoadRoom(Route route,bool imported=false)
@@ -313,14 +314,16 @@ public sealed partial class ColonyWorld
             long input = e.Status is EnterpriseStatus.Depleted or EnterpriseStatus.Overstocked ? 0 :
                 type.Inputs.Where(i => Config.GoodIndex(i.Good) == g).Sum(i => (long)((Int128)Kg(i.Kg) * e.Level * WantedWorkers(e) / Capacity(e)) / type.CycleHours);
             long maintenance = g == steel ? MaintenanceNeed(e) : 0;
-            long target = input * (Config.Market.InputStockHours + leadHours) + maintenance;
-            long want = Math.Max(target - e.Stock[g] - e.InTransit[g], leadHours > 0 || input == 0 ? 0 : UntilImportsArrive(e, g, input));
+            int lead = Config.Goods[g].Id == "oil" && RegionOf(CityById(e.CityId)!).Policy == Procurement.ImportOnly
+                ? Config.Galactic.DeliveryHours : leadHours;
+            long target = input * (Config.Market.InputStockHours + lead) + maintenance;
+            long want = Math.Max(target - e.Stock[g] - e.InTransit[g], lead > 0 || input == 0 ? 0 : UntilImportsArrive(e, g, input));
             // Refill in truckloads while the plant still has a full day on its own floor.
             // A plant short of a day's supply accepts a partial load immediately.
             if (input > 0 && e.Stock[g] >= input * HoursPerDay + maintenance && want < Kg(Trucks.PayloadKg)) continue;
             if (want > 0) buyers.Add(new Buyer { Kind = BuyerKind.Enterprise, Id = e.Id, Position = e.Position, Account = Ledger.EnterpriseAccount(e.Id), Demand = want, Exclude = e.Id,
                 Missing = Math.Max(0, input * HoursPerDay + maintenance - e.Stock[g] - e.InTransit[g]),
-                Urgent = e.Stock[g] + e.InTransit[g] < input * (Config.Market.GalacticUrgencyHours + leadHours) + maintenance });
+                Urgent = e.Stock[g] + e.InTransit[g] < input * (Config.Market.GalacticUrgencyHours + lead) + maintenance });
         }
         if (g == steel)
             foreach (var p in State.Projects)
@@ -378,6 +381,10 @@ public sealed partial class ColonyWorld
             void Consider(Seller? seller, long unit, Route route)
             {
                 bool imported = seller == null;
+                if (fleet && (seller == null || WaterOn(route, seller.Position, buyer.Position) ||
+                    WaterOn(RouteFor(Capital.Position, seller.Position), Capital.Position, seller.Position) ||
+                    WaterOn(RouteFor(buyer.Position, Capital.Position), buyer.Position, Capital.Position)))
+                { order.Wait = SupplyWait.Crossing; return; }
                 if (!fleet)
                 {
                     var quote = QuoteFreight(buyer, seller, g, route, order);
@@ -412,7 +419,8 @@ public sealed partial class ColonyWorld
             }
             if (buyer.Kind == BuyerKind.Hub && buyer.Urgent && bestRoute == null)
                 Consider(null, Trucks.FuelPrice, MakeRoute(0, 0, []));
-            if (galactic is long gp && buyer.Urgent && buyer.Policy != Procurement.LocalOnly && order.Supplier == 0)
+            if (galactic is long gp && buyer.Urgent && buyer.Policy != Procurement.LocalOnly && order.Supplier == 0 &&
+                !(buyer.Policy == Procurement.DomesticOil && Config.Goods[g].Id == "oil"))
                 Consider(null, gp, Usable(RouteFor(Capital.Position, buyer.Position), Capital.Position, buyer.Position, true));
             if (bestRoute is null) return;
             order.Wait = SupplyWait.None;
@@ -517,6 +525,15 @@ public sealed partial class ColonyWorld
         }
         Reprice(cargo, checked(pay + fee));
         RecordDeal(order, grams, pay, fee);
+        if (seller?.Firm?.Type == "refinery" && g == Fuel) State.Oil.FuelSales += pay;
+        if (seller?.Firm?.Type == "oil-well") State.Oil.WellSales += pay;
+        if (buyer.Kind == BuyerKind.Enterprise && Config.Goods[g].Id == "oil")
+        {
+            var stream = seller == null ? State.Oil.Import : State.Oil.Local;
+            stream.Product += pay;
+            stream.Freight += fee;
+            stream.Ordered += grams;
+        }
         foreach(var (road,hour) in Entries(route,seller is null))
             road.Entries[hour]=road.Entries.GetValueOrDefault(hour)+grams;
         long deliveredPerKg = (long)Math.Ceiling(price + route.CostPerKg);
@@ -576,7 +593,8 @@ public sealed partial class ColonyWorld
             line.ArrivalHour = shipment.ArriveHour;
             shipment.OrderLine = order.Lines.Count == 1 ? 1 : order.Lines.IndexOf(line) + 1;
         }
-        ShipParts(shipment, route, line);
+        if (route.Transfer != null) Board(shipment, route.Transfer, line);
+        else ShipParts(shipment, route, line);
     }
 
     private void DeliverShipments()
@@ -607,6 +625,12 @@ public sealed partial class ColonyWorld
                     usable.Add(lot with { GoodId = Config.Goods[g].Id, Expires = BestBefore(lot, s.Good) });
                 }
             }
+            if (s.BuyerKind == BuyerKind.Enterprise && Config.Goods[g].Id == "oil")
+            {
+                var stream = s.Galactic ? State.Oil.Import : State.Oil.Local;
+                stream.Received += good;
+                stream.GramHours += checked(good * (Hour - order.PlacedHour));
+            }
             line.ReceivedGrams += good;
             line.LostGrams += s.Grams - good;
             if (line.ReceivedGrams + line.LostGrams == line.Grams)
@@ -621,6 +645,7 @@ public sealed partial class ColonyWorld
                     break;
                 case BuyerKind.Depot:
                     var depot = State.Fleet!;
+                    State.Oil.ToDepot += usable.Sum(l => l.DomesticFuel);
                     depot.InTransit -= s.Grams;
                     foreach (var lot in usable) AddStock(depot.Stock, depot.Lots, g, lot);
                     break;

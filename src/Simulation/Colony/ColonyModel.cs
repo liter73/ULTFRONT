@@ -106,6 +106,7 @@ public sealed class Basin
 
 public sealed class City
 {
+    public int StreetLevel { get; set; }
     public FreightHub Hub { get; set; } = new();
     public List<StockLot> Lots { get; set; } = [];
     public long RegionId { get; set; }
@@ -246,7 +247,9 @@ public sealed class Enterprise
 
 public sealed class Project
 {
+    public LineDesign? Line { get; set; }
     public long RepairRoadId { get; set; }
+    public int Bridges { get; set; }
     public double RoadWorkKm { get; set; }
     public GoodsOrder? Order { get; set; }
     public List<StockLot> Lots { get; set; } = [];
@@ -283,8 +286,10 @@ public sealed class RoadNode
 
 public sealed class Road
 {
+    public bool Damaged { get; set; }
     public bool Closed { get; set; }
     public long WearGrams { get; set; }
+    public int Bridges { get; set; }
     public double WorkKm { get; set; }
     public long Id { get; set; }
     public long A { get; set; }
@@ -299,8 +304,13 @@ public sealed record JourneyLeg(Dir From, Dir To, double Start, double End, long
 
 public sealed record Shipment
 {
+    public long? DivertAt { get; set; }
+    public Dir SafeNode { get; set; }
     public long TripId { get; set; }
     public int Need { get; set; }
+    public long LineId { get; set; }
+    public long FeederIn { get; set; }
+    public long FeederOut { get; set; }
     public long CarrierAccount { get; set; }
     public long OrderId { get; set; }
     public long[] FamilyShares { get; set; } = [];
@@ -325,6 +335,7 @@ public sealed record ColonyEvent(long Hour, string Text);
 /// <summary>Complete mutable world state; serialized as-is for saves and state hashes.</summary>
 public sealed class ColonyState
 {
+    public OilLedger Oil { get; set; } = new();
     public const int CurrentSchemaVersion = 15;
     public FluidFrame? Environment { get; set; }
     public bool NaturalLandscape { get; set; }
@@ -356,6 +367,7 @@ public sealed class ColonyState
     public List<Enterprise> Enterprises { get; set; } = [];
     public List<Project> Projects { get; set; } = [];
     public List<RoadNode> RoadNodes { get; set; } = [];
+    public List<TransportLine> Lines { get; set; } = [];
     public List<Road> Roads { get; set; } = [];
     public List<Shipment> Shipments { get; set; } = [];
     public ConstructionFleet? Fleet { get; set; }

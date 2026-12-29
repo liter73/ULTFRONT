@@ -44,16 +44,23 @@ public partial class ColonyView
     private void FreightTab(long id)
     {
         HubView Hub(ColonySnapshot s) => s.Hubs.First(h => h.CityId == id);
+        AccessView Access(ColonySnapshot s) => s.Access.Single(a => a.CityId == id);
         var page = Tab("Грузы", s =>
         {
             var h = Hub(s);
             var cfg = Config.Transport.Fleet;
             string store = h.Bin < 0 ? "Склад не построен" : $"{s.Goods[h.Bin].Name} на складе {N(h.StoredKg)} из {N(cfg.WarehouseKg)} кг";
-            return $"Местная служба · {h.Busy} из {h.Trucks} в рейсе · {h.Repair} в ремонте\n" +
+            var a = Access(s);
+            return $"Подъезды ур. {a.Level} · кварталов {a.Blocks} · найм до {a.ReachKm:0.#} км · скорость {a.SpeedPermille / 10.0:0}%\n" +
+                $"Местная служба · {h.Busy} из {h.Trucks} в рейсе · {h.Repair} в ремонте\n" +
                 $"Водителей {h.Drivers} · топливо {N(h.FuelKg)} кг, в пути {N(h.IncomingKg)} кг\n" +
                 $"Рампа {h.RampKg} из {N(cfg.RampKgPerHour)} кг/ч · ремонт {Cr(h.ServiceCost)}\n{store}\n" +
                 string.Join("\n", h.Trips.Take(5).Select(t => $"№{t.Id} · {N(t.Kg)} кг · возврат через {t.Free - s.Hour} ч"));
         });
+        page.AddChild(Confirmed(s => Access(s).Level >= Config.Tiers.Length ? null :
+            $"Улучшить подъезды за {N((Access(s).Level + 1L) * Config.Transport.StreetCost)} кр",
+            "Оплатить работы", () => Run(w => w.ImproveStreets(id)),
+            "Жильё, работа и городские службы определяют охват. Подъезды ускоряют доставку по городу."));
         var options = new OptionButton();
         var goods = Latest.World.Goods;
         for (int i = 0; i < goods.Length; i++)
@@ -84,6 +91,8 @@ public partial class ColonyView
         var world = Latest.World;
         Title(_ => "Атлас планеты");
         var list = Tab("Регионы",s => $"Регионов {s.Atlas.Regions.Length}   ·   Городов {s.Cities.Length}\nБирюзовая линия — граница страны. Золотая — граница между регионами. Выберите область на карте или город ниже.");
+        list.AddChild(MakeButton("Дорога к нефти", () => _selectionTabs.CurrentTab = 4));
+        list.AddChild(MakeButton("Маршруты и линии", () => _selectionTabs.CurrentTab = 3));
         foreach (var city in world.Cities)
         {
             var reg = world.Atlas.Regions.First(r=>r.Cities.Contains(city.Id));
@@ -91,7 +100,7 @@ public partial class ColonyView
             button.AddThemeColorOverride("font_color",Globe.RegionColor(reg.Id).Lightened(.28f));
             list.AddChild(button);
         }
-        var env = Tab("Природа",_=>"Смените слой кнопкой внизу карты. Щелчок по свободной земле показывает высоту, климат и условия строительства. Морская доставка обходится вчетверо дороже обычной.");
+        var env = Tab("Природа",_=>"Смените слой кнопкой внизу карты. Щелчок по свободной земле показывает высоту, климат и условия строительства. Чтобы пересечь открытую воду, постройте переправу между терминалами.");
         foreach(var b in Enum.GetValues<Biome>())
         {
             if (!_app.Globe.Examples.TryGetValue(b,out var location)) continue;
@@ -121,13 +130,16 @@ public partial class ColonyView
         var roads = Tab("Дороги", s =>
         {
             int waiting = s.Projects.Count(p => !p.Cancelled && p.Supply?.Wait is SupplyWait.Capacity or
-                SupplyWait.Truck or SupplyWait.Driver or SupplyWait.Fuel);
+                SupplyWait.Truck or SupplyWait.Driver or SupplyWait.Fuel or SupplyWait.Terminal or SupplyWait.Crossing or
+                SupplyWait.Ramp or SupplyWait.Workshop);
             return $"Местные машины {s.Hubs.Sum(h => h.Busy)} из {s.Hubs.Sum(h => h.Trucks)} · ремонт {s.Hubs.Sum(h => h.Repair)}\n" +
                 $"Машин в рейсе {s.Fleet.Busy} из {s.Fleet.Trucks} · ждут перевозки {waiting} строек\n" +
                 $"Открыто участков {s.Roads.Count(r => !r.Access.Closed)} из {s.Roads.Length}\n" +
                 string.Join("\n", s.Roads.Select(r => $"№{r.Id} · {(r.Access.Closed ? "закрыт" : "открыт")} · вчера {N(r.FlowYesterdayKg)} кг " +
                     $"({100.0 * r.FlowYesterdayKg / r.CapacityKgPerHour / ColonyWorld.HoursPerDay:0.0}%) · бронь {N(r.Access.BookedKg)} кг"));
         });
+        TransportPlanner(roads, world);
+        OilTab();
         foreach (var road in world.Roads)
             roads.AddChild(MakeButton($"Участок №{road.Id} · {road.LengthKm:0} км", () => Select(ColonyPick.Road, road.Id)));
     }
@@ -165,7 +177,7 @@ public partial class ColonyView
             string.Join("\n", Market(s).Quotes.Select(q => $"{s.Goods[q.Good].Name} · {q.Price} + {q.Freight} · " +
                 (q.Age is long age ? $"{age} ч назад" : "оценка") + (q.Shortage > 0 ? $" · нет {q.Shortage / 1000m:0.##}" : ""))));
         var purchase = new OptionButton();
-        foreach (var label in new[] { "Цена с доставкой", "Только свой регион", "Быстрая доставка", "Разрешить аналоги", "Нефть только извне", "Срочный рейс" })
+        foreach (var label in new[] { "Цена с доставкой", "Только свой регион", "Быстрая доставка", "Разрешить аналоги", "Нефть только извне", "Срочный рейс", "Только местная нефть" })
             purchase.AddItem(label);
         purchase.Selected = (int)Market(world).Policy;
         purchase.ItemSelected += i => Run(w => w.SetProcurement(region.Id, (Procurement)i));

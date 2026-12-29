@@ -24,7 +24,7 @@ public sealed class TruckTrip
     public long Id { get; init; }
     public long ProjectId { get; init; }
     public long[] PickupRoads { get; init; } = [];
-    public long[] ReturnRoads { get; init; } = [];
+    public long[] ReturnRoads { get; set; } = [];
     public Dir Source { get; init; }
     public Dir Destination { get; init; }
     public long Start { get; init; }
@@ -34,6 +34,8 @@ public sealed class TruckTrip
     public long ReturnStart { get; set; }
     public long Free { get; set; }
     public long EmptyFuel { get; init; }
+    public long Resumed { get; set; }
+    public long BurnAtNode { get; set; }
     public long CargoFuel { get; set; }
     public long ReturnFuel { get; set; }
     public long Burned { get; set; }
@@ -79,7 +81,7 @@ public sealed partial class ColonyWorld
         State.ImportSpendToday += RefillCost;
         AllocateLabor(Capital);
         Log($"Строительное депо в столице. Машин в парке — {depot.Trucks}.");
-        return new(true, "Машина с топливом поступила в депо. Парк обслуживает все государственные стройки.");
+        return new(true, "Машина с топливом поступила в депо. Парк обслуживает стройки, скважины и подвоз топлива.");
     }
 
     public CommandResult ImportDepotFuel()
@@ -105,7 +107,7 @@ public sealed partial class ColonyWorld
 
     private long FuelFor(Route route) => (long)Math.Ceiling((route.OffroadKm + route.RoadKm) * Trucks.FuelGramsPerKm);
 
-    private bool FleetOrder(Project? site) => State.Fleet != null && site is { Owner: Owner.State };
+    private bool FleetOrder(Project? site) => State.Fleet != null && site is { Owner: Owner.State } && State.Lines.All(l => l.Closed || !Serves(l, Capital.Position, site.Position));
 
     private bool AssignTruck(Project p, OrderLine line, Seller seller, Route route)
     {
@@ -166,11 +168,11 @@ public sealed partial class ColonyWorld
             (long)((Int128)grams * (Hour - start) / (end - start));
         foreach (var t in depot.Trips)
         {
-            long total = Used(t.EmptyFuel, t.Start, t.Pickup) + Used(t.CargoFuel, t.Depart, t.Arrival)
+            long total = Used(t.EmptyFuel, t.Start, t.Pickup) + t.BurnAtNode + Used(t.CargoFuel - t.BurnAtNode, Math.Max(t.Depart, t.Resumed), t.Arrival)
                 + Used(t.ReturnFuel, t.ReturnStart, t.Free);
             long burn = total - t.Burned;
             if (burn == 0) continue;
-            TakeStock(depot.Stock, depot.Lots, Fuel, burn);
+            State.Oil.Burned += TakeStock(depot.Stock, depot.Lots, Fuel, burn).Sum(l => l.DomesticFuel);
             State.Consumed[Fuel] += burn;
             depot.UsedFuel += burn;
             depot.MileageM += burn * 1000 / Trucks.FuelGramsPerKm;
@@ -205,6 +207,8 @@ public sealed partial class ColonyWorld
                 var at = Hour < t.Depart ? Position(Capital.Position, t.Source, t.Start, t.Pickup) :
                     Hour < t.Arrival ? Position(t.Source, t.Destination, t.Depart, t.Arrival) :
                     Position(t.Aborted ? t.Source : t.Destination, Capital.Position, t.ReturnStart, t.Free);
+                if (Hour >= t.Depart && Hour < t.Arrival && State.Shipments.FirstOrDefault(x => x.TripId == t.Id) is { } cargo)
+                    at = CargoView(cargo).Position;
                 return new RunView(t.Id, t.Start, t.Depart, t.Arrival, t.Free, at,
                     (State.Shipments.FirstOrDefault(s => s.TripId == t.Id)?.Grams ?? 0) / 1000, 1);
             }).ToArray() ?? []);

@@ -428,14 +428,43 @@ public partial class PrototypeChecks : Node
             "Finance period switch shows the whole kept journal");
         view.ToggleStatePanel();
         await view.Host.Step(320);
+        // Coal now competes for truck time. At this checkpoint all steel must have arrived.
+        if (view.Latest.World.Projects.FirstOrDefault(p => p.Kind == ProjectKind.City) is { } building)
+        {
+            Check(building.SteelDeliveredKg == building.SteelRequiredKg, "Settlement construction has all its steel");
+            await view.Host.Step(building.HoursLeft);
+        }
         await Frames(3);
         view.OpenAtlas();
         orbit.Focus(view.HomeDirection);
         orbit.Zoom(3,1,false,size); orbit.Update(10,size);
         await Frames(5);
-        Check(view.SelectionTabCount == 4, "Atlas includes the road network");
+        Check(view.SelectionTabCount == 5, "Atlas includes the road network and the oil report");
         Check(view.Latest.World.Atlas.Regions.Length>=2,"Completed colony has its own region");
         await Screenshot("regions");
+        var oilPage = view.FindChildren("*", "ScrollContainer", true, false).OfType<ScrollContainer>().Single(x => x.Name == "Нефть");
+        var atlasTabs = oilPage.GetParent<TabContainer>();
+        atlasTabs.CurrentTab = oilPage.GetIndex();
+        await Frames(3);
+        Check(oilPage.IsVisibleInTree() && oilPage.FindChildren("*", "Button", true, false).OfType<Button>()
+            .Any(b => b.Text == "Подобрать участок"), "Oil report includes site survey");
+        oilPage.FindChildren("*", "Button", true, false).OfType<Button>().Single(b => b.Text == "Подобрать участок")
+            .EmitSignal(BaseButton.SignalName.Pressed);
+        await Until(() => view.Latest.World.Oil.Site != null);
+        Check(view.Latest.World.Oil.Site != null, "Survey returns a usable oil corridor");
+        await Screenshot("colony-oil");
+        oilPage.FindChildren("*", "Button", true, false).OfType<Button>().Single(b => b.Text == "Отчёт по нефти")
+            .EmitSignal(BaseButton.SignalName.Pressed);
+        await Frames(2);
+        Check(oilPage.FindChildren("*", "Label", true, false).OfType<Label>()
+            .Any(b => b.IsVisibleInTree() && b.Text.Contains("Выручка скважин")), "Oil report separates receipts and sales");
+        await Screenshot("colony-oil-report");
+        atlasTabs.CurrentTab = oilPage.GetIndex() - 1;
+        await Frames(3);
+        Check(view.FindChildren("*", "Button", true, false).OfType<Button>()
+            .Any(b => b.IsVisibleInTree() && b.Text == "Пересчитать смету"), "Road estimates are available");
+        await Screenshot("colony-lines");
+        atlasTabs.CurrentTab = 0;
         await Click(view.Point(city.Position)!.Value,MouseButton.Left);
         Check(view.SelectedKind==ColonyPick.Area, "Political map selects district");
         await Screenshot("management");

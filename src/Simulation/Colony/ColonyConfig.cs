@@ -52,7 +52,9 @@ public sealed record CityRules(long FoundCost, long FoundSteelKg, int FoundBuild
     int MaxDeclineBpPerDay, int GrowthThresholdPermille);
 public sealed record TransportRules(long OffroadPerTonneKm, long RoadPerTonneKm, double OffroadKmh, double RoadKmh,
     long RoadCapacityKgPerHour, long RoadCostPerKm, long RoadSteelKgPerKm, int RoadBuildHoursPer100Km, double SnapKm, double MaxRoadKm,
-    FleetRules Fleet, int ServiceFullHours, int RepairPermille);
+    FleetRules Fleet, int ServiceFullHours, int RepairPermille, LineRules Monorail, LineRules Ferry, int StreetCost);
+public sealed record LineRules(int CostPerKm, int SteelKgPerKm, int TerminalCost, int Kmh, int CapacityKg,
+    int PeriodHours, int TransferHours, int Tariff, int FuelGPerKm);
 public sealed record FleetRules(long TruckCost, long EmptyKg, long PayloadKg, long FuelGramsPerKm, long FuelBatchKg,
     long FuelPrice, long WorkingCapital, int HandlingHours, int LocalTrucks, int RampKgPerHour, int WarehouseKg,
     int WarehouseCost, int ServiceKm, int ServiceHours, int ServiceCost, int ExpressPermille, int SubsidyPermille);
@@ -227,6 +229,9 @@ public sealed record ColonyConfig(int SchemaVersion, string Units, ulong Seed, d
             "invalid depot, express or service limits.");
         Require(t.ServiceFullHours > 0 && t.RepairPermille is > 0 and <= 1000 &&
             t.RoadCapacityKgPerHour <= long.MaxValue / GramsPerKg / t.ServiceFullHours, "road service interval or repair cost is invalid.");
+        foreach (var line in new[] { t.Monorail, t.Ferry })
+            Require(line is { CostPerKm: > 0, SteelKgPerKm: > 0, TerminalCost: > 0, Kmh: > 0, CapacityKg: > 0,
+                PeriodHours: > 0, TransferHours: > 0, Tariff: > 0, FuelGPerKm: > 0 } && t.StreetCost > 0, "transport line parameters");
         var m = Market;
         Require(m.PriceStepPermille is > 0 and <= 500 && m.TargetStockHours > 0 && m.StockCorrectionDays > 0 && m.SalesMemoryDays > 0 && m.MaxStockHours >= m.TargetStockHours && m.GalacticUrgencyHours > 0 &&
             m.FloorPermilleOfCost is > 0 and <= 2000 && m.InputStockHours > 0 && m.HouseholdBufferHours >= 0 &&

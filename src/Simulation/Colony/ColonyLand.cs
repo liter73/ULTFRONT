@@ -315,7 +315,7 @@ public sealed partial class ColonyWorld
         return count == 0 ? Config.Market.StartWagePerHour : Math.Max(Config.Market.MinWagePerHour, sum / count);
     }
 
-    private City? CommuteCity(Dir at) => NearestCity(at) is { } city && DistanceKm(city.Position, at) <= Config.City.CommuteKm ? city : null;
+    private City? CommuteCity(Dir at) => NearestCity(at) is { } city && DistanceKm(city.Position, at) <= AccessOf(city).ReachKm ? city : null;
 
     /// <summary>
     /// What private capital would pay the state for a free plot: the profit a level-1 mine would bring over the

@@ -4,7 +4,7 @@ using System.Linq;
 
 namespace Ultfront.Simulation.Colony;
 
-public enum Procurement { DeliveredPrice, LocalOnly, Fastest, Substitutes, ImportOnly, Express }
+public enum Procurement { DeliveredPrice, LocalOnly, Fastest, Substitutes, ImportOnly, Express, DomesticOil }
 
 public sealed class LocalTrade
 {

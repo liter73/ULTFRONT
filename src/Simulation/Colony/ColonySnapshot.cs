@@ -43,7 +43,7 @@ public sealed record ColonySnapshot(long Hour, long Treasury, long InvestorsCash
     long StateIncomeYesterday, long StateSpendingYesterday, long ImportSpendYesterday, long Population,
     GoodView[] Goods, CityView[] Cities, EnterpriseView[] Enterprises, BasinView[] Basins, PlotView[] Plots, ProjectView[] Projects,
     RoadView[] Roads, int ShipmentCount, ShipmentView[] Shipments, ColonyEvent[] Events, double PlanetRadiusKm, int GridSize,
-    SocietyView Society, FinanceView Finance, Atlas Atlas, FluidFrame Environment, PopulationView People, FleetView Fleet, MarketView[] Markets, HubView[] Hubs)
+    SocietyView Society, FinanceView Finance, Atlas Atlas, FluidFrame Environment, PopulationView People, FleetView Fleet, MarketView[] Markets, HubView[] Hubs, LineView[] Lines, AccessView[] Access, OilView Oil)
 {
     /// <summary>Plot state for any cell of a basin: the changed plots list first, else untouched state land.</summary>
     public PlotView? Plot(int cell)
@@ -92,6 +92,7 @@ public sealed partial class ColonyWorld
     {
         double elapsed=Math.Max(0,Hour-cargo.DepartHour);
         var leg=cargo.Path.FirstOrDefault(x=>x.End>elapsed);
+        if (cargo.DivertAt <= Hour) return new(cargo.From,cargo.To,cargo.Good,cargo.Grams/1000,cargo.Galactic,cargo.ViaRoad,cargo.SafeNode,0,true);
         var at=leg is null
             ? Geography.Between(cargo.From,cargo.To,elapsed/Math.Max(1,cargo.ArriveHour-cargo.DepartHour))
             : Geography.Between(leg.From,leg.To,Math.Clamp((elapsed-leg.Start)/(leg.End-leg.Start),0,1));
@@ -161,6 +162,6 @@ public sealed partial class ColonyWorld
         return new ColonySnapshot(s.Hour, s.Ledger.Balance(Ledger.Treasury), s.Ledger.Balance(Ledger.Investors),
             s.StateIncomeYesterday, s.StateSpendingYesterday, s.ImportSpendYesterday, s.Cities.Sum(c => c.Population),
             goods, cities, enterprises, basinViews, changed.ToArray(), projects, roads, s.Shipments.Count, shipments, s.Events.ToArray(), Config.PlanetRadiusKm, Grid.Size,
-            SocietyPicture(), Finance(), AtlasView(), s.Environment!, PopulationPicture(), FleetPicture(), LocalMarkets(), FreightPicture());
+            SocietyPicture(), Finance(), AtlasView(), s.Environment!, PopulationPicture(), FleetPicture(), LocalMarkets(), FreightPicture(), LinesPicture(), State.Cities.Select(AccessOf).ToArray(), OilPicture());
     }
 }

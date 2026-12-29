@@ -38,10 +38,13 @@ public sealed class HaulRun
     public long Return { get; set; }
     public long Free { get; set; }
     public long AccessFuel { get; init; }
+    public long Resumed { get; set; }
+    public long BurnAtNode { get; set; }
     public long CargoFuel { get; set; }
     public long BackFuel { get; set; }
     public long Burned { get; set; }
-    public long[] EmptyRoads { get; init; } = [];
+    public bool Feeder { get; init; }
+    public long[] EmptyRoads { get; set; } = [];
     public long Load { get; set; }
     public int Good { get; init; }
     public bool Express { get; init; }
@@ -77,7 +80,7 @@ public sealed partial class ColonyWorld
     public CommandResult BuildWarehouse(long cityId, int good)
     {
         var city = CityById(cityId);
-        if (city == null || city.Hub.WarehouseGood >= 0 || good < 0 || good >= goodCount || IsService(good) || good == Fuel)
+        if (city == null || city.Hub.WarehouseGood >= 0 || good < 0 || good >= goodCount || IsService(good) || good == Fuel || good == steel)
             return CommandResult.Fail("Требуется свободная площадка и складской товар.");
         long cost = Credits(Trucks.WarehouseCost);
         if (State.Ledger.Balance(Ledger.Treasury) < cost) return CommandResult.Fail("Не хватает денег на склад.");
@@ -98,7 +101,16 @@ public sealed partial class ColonyWorld
     private static void BookRamp(FreightHub hub, long hour, long grams) =>
         hub.Ramp[hour] = checked(hub.Ramp.GetValueOrDefault(hour) + grams);
 
-    private Route? QuoteFreight(Buyer buyer, Seller? seller, int g, Route path, GoodsOrder order)
+    private Route LocalAccess(City city, Route path)
+    {
+        if (city.StreetLevel == 0 || path.RoadKm > 0 || path.OffroadKm == 0) return path;
+        var access = AccessOf(city);
+        double local = Math.Min(path.OffroadKm, access.ReachKm);
+        double effective = path.OffroadKm - local + local * 1000 / access.SpeedPermille;
+        return path with { Hours = Math.Max(1, (int)Math.Ceiling(effective / Config.Transport.OffroadKmh)) };
+    }
+
+    private Route? QuoteGround(Buyer buyer, Seller? seller, int g, Route path, GoodsOrder order)
     {
         var from = seller?.Position ?? Capital.Position;
         var home = CityById(seller?.CityId ?? Capital.Id)!;
@@ -112,8 +124,11 @@ public sealed partial class ColonyWorld
         if (usePublic) home = Capital;
         hub = home.Hub;
         long lead = seller == null ? Config.Galactic.DeliveryHours : 0;
-        var access = RouteFor(home.Position, from);
-        var back = RouteFor(buyer.Position, home.Position);
+        var access = LocalAccess(home, RouteFor(home.Position, from));
+        var back = LocalAccess(home, RouteFor(buyer.Position, home.Position));
+        if (usePublic && (WaterOn(access, home.Position, from) || WaterOn(back, buyer.Position, home.Position)))
+        { order.Wait = SupplyWait.Crossing; return null; }
+        path = LocalAccess(home, path);
         int pickup = access.RoadKm + access.OffroadKm < .001 ? 0 : access.Hours;
         int delay = pickup + (express ? 0 : Trucks.HandlingHours);
         long depart = Hour + lead + delay;
@@ -135,7 +150,7 @@ public sealed partial class ColonyWorld
         else
         {
             free = Math.Min(hub.Drivers, hub.Trucks - hub.Workshop.Count) - hub.Runs.Count;
-            available = hub.Stock[Fuel] - hub.Runs.Sum(t => t.Held());
+            available = AvailableFuel(home);
             share = hub.Runs.FirstOrDefault(t => t.Start == Hour + lead && t.From == from && t.To == buyer.Position &&
                 t.Depart == depart && t.Arrival == due && t.Good == g && t.Load < Kg(Trucks.PayloadKg));
             if (!express && hub.Trucks > 1 && hub.Runs.All(r => !r.Express)) free--; // One reserve vehicle is available for urgent dispatch.
@@ -251,7 +266,7 @@ public sealed partial class ColonyWorld
             {
                 if (r.Start >= Hour) continue;
                 moving++;
-                long total = FuelUsed(r.AccessFuel, r.Start, r.Pickup) + FuelUsed(r.CargoFuel, r.Depart, r.Arrival) +
+                long total = FuelUsed(r.AccessFuel, r.Start, r.Pickup) + r.BurnAtNode + FuelUsed(r.CargoFuel - r.BurnAtNode, Math.Max(r.Depart, r.Resumed), r.Arrival) +
                     FuelUsed(r.BackFuel, r.Return, r.Free);
                 long burn = total - r.Burned;
                 if (burn == 0) continue;
@@ -298,6 +313,8 @@ public sealed partial class ColonyWorld
             Dir At(Dir a, Dir b, long begin, long end) => Geography.Between(a, b, Math.Clamp((Hour - begin) / (double)Math.Max(1, end - begin), 0, 1));
             Dir pos = Hour < r.Depart ? At(c.Position, r.From, r.Start, r.Pickup) : Hour <= r.Arrival ?
                 At(r.From, r.To, r.Depart, r.Arrival) : At(r.To, c.Position, r.Return, r.Free);
+            if (!r.Feeder && Hour >= r.Depart && Hour < r.Arrival && State.Shipments.FirstOrDefault(x => x.TripId == r.Id) is { } cargo)
+                pos = CargoView(cargo).Position;
             return new RunView(r.Id, r.Start, r.Depart, r.Arrival, r.Free, pos, r.Load / 1000, r.Manifest.Count);
         }).ToArray();
         return new HubView(c.Id, h.Trucks, h.Drivers, h.Runs.Count, h.Workshop.Count, h.Stock[Fuel] / 1000, h.Incoming[Fuel] / 1000,
@@ -311,14 +328,14 @@ public sealed partial class ColonyWorld
         {
             var h = city.Hub;
             if (h.Stock.Length != goodCount || h.Incoming.Length != goodCount || h.Incoming.Any(x => x < 0) ||
-                h.Runs.Count + h.Workshop.Count > h.Trucks || h.Drivers > h.Trucks || h.Stock[Fuel] < h.Runs.Sum(t => t.Held()) ||
+                h.Runs.Count + h.Workshop.Count > h.Trucks || h.Drivers > h.Trucks || AvailableFuel(city) < 0 ||
                 h.Ramp.Any(x => x.Value < 0 || x.Value > Kg(Trucks.RampKgPerHour)) ||
                 h.Runs.Select(t => t.Id).Distinct().Count() != h.Runs.Count)
                 throw new InvalidOperationException("Transport capacity exceeded.");
             foreach (var r in h.Runs)
                 if (r.Load > Kg(Trucks.PayloadKg) || r.Load <= 0 || r.Held() < 0 || r.Pickup < r.Start || r.Depart < r.Pickup ||
                     r.Arrival <= r.Depart || r.Return < r.Arrival || r.Free <= Hour || r.Free < r.Return || r.Manifest.Count == 0 ||
-                    (r.Arrival > Hour && r.Manifest.Sum(id => State.Shipments.Single(s => s.Id == id && s.TripId == r.Id).Grams) != r.Load))
+                    (!r.Feeder && r.Arrival > Hour && r.Manifest.Sum(id => State.Shipments.Single(s => s.Id == id && s.TripId == r.Id).Grams) != r.Load))
                     throw new InvalidOperationException("Invalid freight manifest.");
         }
     }

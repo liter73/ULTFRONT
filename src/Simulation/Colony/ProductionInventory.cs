@@ -5,7 +5,7 @@ using System.Linq;
 namespace Ultfront.Simulation.Colony;
 
 /// <summary>One piece of a homogeneous batch. Splits retain the batch ID, date and source; cost follows the mass.</summary>
-public sealed record StockLot(long Id, string GoodId, long Grams, long BornHour, long OriginId, int QualityPermille, long Cost, long? Expires = null);
+public sealed record StockLot(long Id, string GoodId, long Grams, long BornHour, long OriginId, int QualityPermille, long Cost, long? Expires = null, long DomesticFuel = 0);
 public sealed record ProductionRun(long Hour, StockLot[] Inputs, StockLot[] Outputs, long Labor, long Materials, long Depreciation, long WasteGrams);
 
 public sealed partial class ColonyWorld
@@ -34,9 +34,10 @@ public sealed partial class ColonyWorld
             if (lot.GoodId != id || eligible != null && !eligible(lot)) { i++; continue; }
             long take = Math.Min(remaining, lot.Grams);
             long cost = (long)((Int128)lot.Cost * take / lot.Grams);
-            result.Add(lot with { Grams = take, Cost = cost });
+            long local = (long)((Int128)lot.DomesticFuel * take / lot.Grams);
+            result.Add(lot with { Grams = take, Cost = cost, DomesticFuel = local });
             if (take == lot.Grams) lots.RemoveAt(i);
-            else { lots[i] = lot with { Grams = lot.Grams - take, Cost = lot.Cost - cost }; i++; }
+            else { lots[i] = lot with { Grams = lot.Grams - take, Cost = lot.Cost - cost, DomesticFuel = lot.DomesticFuel - local }; i++; }
             remaining -= take;
         }
         if (remaining != 0) throw new InvalidOperationException("Batch ledger does not match stock.");
@@ -109,7 +110,7 @@ public sealed partial class ColonyWorld
             var total = Goods();
             foreach (var lot in lots)
             {
-                if (lot.Id <= 0 || lot.Id >= State.NextLotId || lot.Grams <= 0 || lot.BornHour < 0 || lot.BornHour > Hour ||
+                if (lot.DomesticFuel < 0 || lot.DomesticFuel > lot.Grams || lot.Id <= 0 || lot.Id >= State.NextLotId || lot.Grams <= 0 || lot.BornHour < 0 || lot.BornHour > Hour ||
                     lot.QualityPermille is < 0 or > 1000 || lot.Cost < 0)
                     throw new InvalidOperationException("Invalid inventory lot.");
                 int g = Config.GoodIndex(lot.GoodId);

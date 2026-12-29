@@ -29,8 +29,9 @@ public sealed class SocietyTests
             o["city"]!["maxGrowthBpPerDay"] = 0; o["city"]!["maxDeclineBpPerDay"] = 0;
             o["population"]!["lifePacePermille"] = 0; o["population"]!["situations"]!["quietDays"] = 10_000;
             o["market"]!["stockCorrectionDays"] = 100_000; o["market"]!["salesMemoryDays"] = 100_000; o["market"]!["maxStockHours"] = 20_000;
-            // No service firms, which would take on everyone the plants lay off.
-            foreach (var type in o["enterprises"]!.AsArray()) if ((string?)type!["site"] == "inCity") type["privateAllowed"] = false;
+            // Keep the set of employers and owners fixed. Depot fuel demand can otherwise
+            // open a refinery and move recent hires to the owner category during the observation.
+            foreach (var type in o["enterprises"]!.AsArray()) type!["privateAllowed"] = false;
         });
         foreach (var e in world.State.Enterprises) for (int g = 0; g < e.UsualSales.Length; g++) e.UsualSales[g] *= 2;
         return world;
@@ -177,6 +178,7 @@ public sealed class SocietyTests
         Assert.All(waiting, d => Assert.Equal(0, d.Stabilized));
         Assert.Equal(laidOff.Population[Proletariat], world.MeasureSociety().Population[Proletariat]);
         RunDays(world, 1);
+        Assert.Equal(start.Population[Bourgeoisie], world.MeasureSociety().Population[Bourgeoisie]);
         Assert.Equal(rehired, world.State.SocietyHistory[^1].Stabilized);
         Assert.Equal(start.Population[Proletariat], world.MeasureSociety().Population[Proletariat]);
         Assert.Equal(start.Population[Precariat], world.MeasureSociety().Population[Precariat]);

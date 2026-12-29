@@ -197,6 +197,17 @@ public sealed partial class ColonyWorld
     {
         at = at.Normalized();
         if (string.IsNullOrWhiteSpace(name)) name = $"Колония {State.Cities.Count + 1}";
+        var check = CanFound(at);
+        if (!check.Ok) return check;
+        var rules = Config.City;
+        var result = StartProject(ProjectKind.City, "city", name, Owner.State, at, at, null, Credits(rules.FoundCost),
+            Capital.Id, Kg(rules.FoundSteelKg), rules.FoundBuildHours, 0);
+        if (result.Ok) Log($"Начато основание колонии «{name}».");
+        return result;
+    }
+
+    private CommandResult CanFound(Dir at)
+    {
         var rules = Config.City;
         double nearest = State.Cities.Select(c => DistanceKm(c.Position, at))
             .Concat(State.Projects.Where(p => p.Kind == ProjectKind.City).Select(p => DistanceKm(p.Position, at)))
@@ -208,10 +219,7 @@ public sealed partial class ColonyWorld
         if (State.Neighbors.Any(n => DistanceKm(at,n.Center) <= Reach(n)+150))
             return CommandResult.Fail("Слишком близко к границе другого государства.");
         if (SiteTaken(at)) return CommandResult.Fail("Площадка занята.");
-        var result = StartProject(ProjectKind.City, "city", name, Owner.State, at, at, null, Credits(rules.FoundCost),
-            Capital.Id, Kg(rules.FoundSteelKg), rules.FoundBuildHours, 0);
-        if (result.Ok) Log($"Начато основание колонии «{name}».");
-        return result;
+        return new(true, "");
     }
 
     /// <summary>Player command: build a state enterprise. A mine goes on the state plot under the given point.</summary>
@@ -239,7 +247,7 @@ public sealed partial class ColonyWorld
             return CommandResult.Fail("На этой территории строить нельзя.");
         if (type.Site != EnterpriseSite.InCity && SiteTaken(at)) return CommandResult.Fail("Площадка занята. Отступите не менее 4 км от зданий и строек.");
         var city = NearestCity(at);
-        if (city is null || DistanceKm(city.Position, at) > Config.City.CommuteKm)
+        if (city is null || DistanceKm(city.Position, at) > AccessOf(city).ReachKm)
             return CommandResult.Fail($"Нужен город не дальше {Config.City.CommuteKm:0} км — иначе неоткуда взять рабочих.");
         var result = StartProject(ProjectKind.Enterprise, type.Id, type.Name, owner, at, at, cell, Credits(type.BuildCost),
             city.Id, Kg(type.BuildSteelKg), type.BuildHours, Credits(type.WorkingCapital));
@@ -247,15 +255,25 @@ public sealed partial class ColonyWorld
         return result;
     }
 
-    public CommandResult BuildRoad(Dir from, Dir to)
+    public CommandResult BuildRoad(Dir from, Dir to) => PlanRoad(from, to, 0, true, out _);
+
+    public RoadEstimate EstimateRoad(Dir from, Dir to, int tonnesPerDay)
     {
+        if (tonnesPerDay is < 1 or > 100000) return new("Задайте от 1 до 100 000 т/сут.");
+        var result = PlanRoad(from, to, tonnesPerDay, false, out var quote);
+        return quote ?? new(result.Message);
+    }
+
+    private CommandResult PlanRoad(Dir from, Dir to, int tonnes, bool build, out RoadEstimate? quote)
+    {
+        quote = null;
         from = from.Normalized(); to = to.Normalized();
         var t = Config.Transport;
         Dir a = SnapToNode(from) ?? from, b = SnapToNode(to) ?? to;
         double km = DistanceKm(a, b);
         if (km < 2 * t.SnapKm) return CommandResult.Fail("Магистраль слишком короткая.");
         if (km > t.MaxRoadKm) return CommandResult.Fail($"Магистраль длиннее {t.MaxRoadKm:0} км — разбей её на участки.");
-        if (State.Roads.Any(r => SameEnds(r, a, b)) || State.Projects.Any(p => p.Kind == ProjectKind.Road && !p.Cancelled &&
+        if (State.Roads.Any(r => SameEnds(r, a, b)) || State.Projects.Any(p => p.Type == "road" && !p.Cancelled &&
             ((DistanceKm(p.Position, a) <= t.SnapKm && DistanceKm(p.End, b) <= t.SnapKm) || (DistanceKm(p.Position, b) <= t.SnapKm && DistanceKm(p.End, a) <= t.SnapKm))))
             return CommandResult.Fail("Такая магистраль уже есть или строится.");
         int spans = Math.Max(2,(int)Math.Ceiling(km / 5));
@@ -285,11 +303,25 @@ public sealed partial class ColonyWorld
         long steelKg = (long)Math.Ceiling(weightedKm * t.RoadSteelKgPerKm);
         long cost = (long)Math.Ceiling(weightedKm * t.RoadCostPerKm);
         int hours = Math.Max(1, (int)Math.Ceiling(weightedKm / 100 * t.RoadBuildHoursPer100Km));
+        if (!build)
+        {
+            var old = RouteFor(a, b);
+            bool water = WaterOn(old, a, b);
+            var proposed = MakeRoute(0, km, []);
+            long served = Math.Min(tonnes * 1000L, t.RoadCapacityKgPerHour * HoursPerDay);
+            long prior = water ? 0 : TransportFee(Kg(served), old);
+            long after = TransportFee(Kg(served), proposed);
+            quote = new("", km, bridges, steelKg, hours, Credits(cost), Value(Kg(steelKg), State.MarketPrice[steel]),
+                water ? null : old.Hours, proposed.Hours, prior, after, served, tonnes * 1000L - served,
+                TransportFee(1_000_000, proposed), Credits((long)Math.Ceiling(weightedKm * t.RepairPermille / 1000 * t.RoadCostPerKm)));
+            return new(true, "");
+        }
         var result = StartProject(ProjectKind.Road, "road", $"Магистраль {km:0} км" + (bridges>0 ? $" · мостов {bridges}" : ""), Owner.State, a, b, null, Credits(cost),
             city.Id, Kg(steelKg), hours, 0);
         if (result.Ok)
         {
             State.Projects[^1].RoadWorkKm = weightedKm;
+            State.Projects[^1].Bridges = bridges;
             Log($"Начата стройка магистрали длиной {km:0} км.");
         }
         return result;
@@ -328,6 +360,8 @@ public sealed partial class ColonyWorld
     {
         State.Hour++;
         if(State.Hour%6==0) State.Environment=fluids.Step(State.Environment!,State.Hour);
+        DivertShipments();
+        AdvanceLines();
         AdvanceFreight();
         AdvanceFleet();
         DeliverShipments();
@@ -382,8 +416,9 @@ public sealed partial class ColonyWorld
                     break;
                 }
                 case ProjectKind.Road:
-                    if (p.RepairRoadId != 0) FinishRepair(p.RepairRoadId);
-                    else AddRoad(p.Position, p.End, p.RoadWorkKm);
+                    if (p.Line != null) OpenLine(p.Line);
+                    else if (p.RepairRoadId != 0) FinishRepair(p.RepairRoadId);
+                    else AddRoad(p.Position, p.End, p.RoadWorkKm, p.Bridges);
                     Pay(account, ownerAccount, State.Ledger.Balance(account), MoneyReason.ConstructionRefund);
                     Log(p.RepairRoadId != 0 ? $"Магистраль №{p.RepairRoadId} отремонтирована и открыта." : $"Открыта {p.Name.ToLowerInvariant()}.");
                     break;
@@ -467,6 +502,11 @@ public sealed partial class ColonyWorld
         CheckOrders();
         CheckTrade();
         CheckFreight();
+        var oil = State.Oil;
+        if (oil.Burned < 0 || oil.Burned > oil.ToDepot || oil.ToDepot > oil.Refined || oil.Refined > oil.TotalFuel ||
+            oil.Local.Received > oil.Local.Ordered || oil.Import.Received > oil.Import.Ordered)
+            throw new InvalidOperationException("Oil origin accounting diverged.");
+        CheckLines();
         CheckFleet();
         CheckRoads();
     }
@@ -493,7 +533,7 @@ public sealed partial class ColonyWorld
         var world = new ColonyWorld(config, state);
         if (state.Regions.Select(r => r.Id).Distinct().Count() != state.Regions.Count ||
             state.Cities.Any(c => state.Regions.All(r => r.Id != c.RegionId)) ||
-            state.Regions.Any(r => r.Id <= 0 || !Enum.IsDefined(r.Priority) || r.DailyAid is < 0 or > 1000 ||
+            state.Regions.Any(r => r.Id <= 0 || !Enum.IsDefined(r.Priority) || !Enum.IsDefined(r.Policy) || r.DailyAid is < 0 or > 1000 ||
                 state.Cities.All(c => c.RegionId != r.Id))) throw new ArgumentException("Повреждены сведения о регионах.");
         var so = config.Society;
         int width = CategoryCount * SourceCount;

@@ -150,6 +150,27 @@ public sealed partial class ColonyWorld
         }
     }
 
+    public CommandResult ImproveStreets(long cityId)
+    {
+        if (CityById(cityId) is not { } city || city.StreetLevel >= Config.Tiers.Length)
+            return CommandResult.Fail("Подъезды уже достигли предельного уровня.");
+        long price = Credits(Config.Transport.StreetCost * (1L + city.StreetLevel));
+        if (price > State.Ledger.Balance(Ledger.Treasury)) return CommandResult.Fail("Недостаточно средств.");
+        Pay(Ledger.Treasury, Ledger.Galaxy, price, MoneyReason.TransitLine);
+        city.StreetLevel++;
+        return new(true, "Местные подъезды улучшены.");
+    }
+
+    private AccessView AccessOf(City c)
+    {
+        double homes = Math.Min(1, (c.StateHomes + c.PrivateHomes) / (double)Math.Max(1, c.Population));
+        double jobs = Math.Min(1, c.Employed / (double)Math.Max(1, c.LaborForce));
+        double serviced = c.PublicPaidPermille / 1000.0;
+        double reach = Config.City.CommuteKm * (1 + c.StreetLevel * homes * jobs * serviced / Config.Tiers.Length);
+        int blocks = Math.Clamp((int)(Math.Min(c.Population, c.StateHomes + c.PrivateHomes) * jobs * serviced / Config.Population.Housing.Places), 1, 25);
+        return new AccessView(c.Id, reach, blocks, c.StreetLevel, (int)Math.Ceiling(1000 * (1 + c.StreetLevel * homes / Config.Tiers.Length)));
+    }
+
     private double CityRadius(City c) => Math.Max(Config.City.CommuteKm+10,100+25*c.Tier);
     private Atlas AtlasView() => new(Terrain,
         State.Cities.Select(c => new District(c.Id,c.RegionId,c.Position,CityRadius(c))).ToArray(),

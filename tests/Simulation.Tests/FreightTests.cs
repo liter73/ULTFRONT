@@ -19,6 +19,33 @@ public sealed class FreightTests
     }
 
     [Fact]
+    public void TwoSitesAtTheSameNodeCanShareOneTruckAndStillHaveSeparateInvoices()
+    {
+        var w = ColonyWorlds.New(7);
+        var mill = w.State.Enterprises.Single(e => e.Type == "steel-mill");
+        Assert.True(w.SetEnterpriseActive(mill.Id, false).Ok);
+        w.Inflow(mill.Stock, mill.Lots, w.Config.GoodIndex("steel"), 5_000_000);
+        var a = w.Capital.Position;
+        Assert.True(w.BuildRoad(a, ColonyWorlds.Near(w, a, 20, 1)).Ok);
+        Assert.True(w.BuildRoad(a, ColonyWorlds.Near(w, a, 20, 3)).Ok);
+        ColonyWorlds.Run(w, 1);
+        var deliveries = w.State.Shipments.Where(x => x.BuyerKind == BuyerKind.Project).ToArray();
+        Assert.Equal(2, deliveries.Length);
+        Assert.Equal(2, deliveries.Select(s => s.OrderId).Distinct().Count());
+        long id = Assert.Single(deliveries.Select(s => s.TripId).Distinct());
+        var trip = Assert.Single(w.Capital.Hub.Runs, t => t.Id == id);
+        Assert.Equal(deliveries.Sum(s => s.Grams), trip.Load);
+        Assert.Equal(2, trip.Manifest.Count);
+        Assert.Equal(2, w.State.Projects.Select(p => p.Order!.Lines.Single().PaymentId).Distinct().Count());
+        ColonyWorlds.Run(w, (int)(trip.Arrival - w.Hour));
+        Assert.DoesNotContain(w.State.Shipments, s => s.TripId == id);
+        Assert.Contains(trip, w.Capital.Hub.Runs);
+        ColonyWorlds.Run(w, (int)(trip.Free - w.Hour));
+        Assert.DoesNotContain(trip, w.Capital.Hub.Runs);
+        w.CheckAccountingHistory();
+    }
+
+    [Fact]
     public void OnePaidAllocationCanUseTwoVehiclesWithoutDuplicatingTheLot()
     {
         var w = ColonyWorlds.New(7);

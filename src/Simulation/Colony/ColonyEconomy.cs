@@ -30,6 +30,7 @@ public sealed partial class ColonyWorld
                 else e.OwnerCoveredToday = true;
             }
             long paid = Math.Min(bill, State.Ledger.Balance(account));
+            if (e.Type is "oil-well" or "refinery") State.Oil.Wages += paid;
             long tax = paid * PolicyValue(PolicyKind.IncomeTax) / 1000;
             Pay(account, Ledger.CityAccount(city.Id), paid - tax, MoneyReason.Wages);
             Pay(account, Ledger.Treasury, tax, MoneyReason.IncomeTax);
@@ -116,6 +117,15 @@ public sealed partial class ColonyWorld
             long grams = outputMass[i];
             long share = (long)((Int128)remainingCost * grams / remainingOutput);
             var lot = NewLot(g, grams, e.Id, quality, share);
+            if (g == Fuel && e.Type == "refinery")
+            {
+                long oil = used.Where(l => l.GoodId == "oil").Sum(l => l.Grams);
+                long domestic = used.Where(l => l.GoodId == "oil" && l.OriginId != 0).Sum(l => l.Grams);
+                long local = oil == 0 ? 0 : (long)((Int128)grams * domestic / oil);
+                lot = lot with { DomesticFuel = local };
+                State.Oil.Refined += local;
+                State.Oil.TotalFuel += grams;
+            }
             AddStock(e.Stock, e.Lots, g, lot);
             produced.Add(lot);
             remainingCost -= share; remainingOutput -= grams;

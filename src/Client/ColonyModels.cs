@@ -58,12 +58,13 @@ public sealed class ColonyModels
         foreach (var r in s.Roads) _root.AddChild(Ribbon("Road", r.A, r.B, 0.35f, Mat("55585e")));
         foreach (var p in s.Projects) AddProject(p);
         foreach (var e in s.Enterprises) if (!e.InCity) AddEnterprise(e);
-        foreach (var c in s.Cities) AddCity(c);
+        foreach (var c in s.Cities) AddCity(c, s.Access.Single(a => a.CityId == c.Id));
     }
 
     private static string Key(ColonySnapshot s)
     {
         var b = new StringBuilder().Append(s.Atlas.Terrain.Seed);
+        foreach (var a in s.Access) b.Append('s').Append(a.Level).Append(':').Append(a.Blocks);
         foreach (var c in s.Cities) b.Append('c').Append(c.Id).Append(':').Append(c.Population / 400).Append(':').Append(c.Tier);
         foreach (var e in s.Enterprises) if (!e.InCity) b.Append('e').Append(e.Id).Append(':').Append(e.Level);
         foreach (var p in s.Plots) if (p.Owner != Owner.State) b.Append('o').Append(p.Cell);
@@ -104,15 +105,25 @@ public sealed class ColonyModels
 
     private static float Hash(long id, int i, int salt) => (float)((ulong)(id * 7919 + i * 104729 + salt * 1299709) * 2654435761UL % 1000) / 1000f;
 
-    private void AddCity(CityView c)
+    private void AddCity(CityView c, AccessView access)
     {
         var node = Anchor("City" + c.Id, c.Position);
-        int count = (int)Math.Clamp(3 + c.Population / 600, 3, 18);
+        int count = (int)Math.Clamp(3 + c.Population / 600 + access.Blocks / 3, 3, 25);
         float grow = 1 + 0.25f * c.Tier;
+        int side = (int)Math.Ceiling(Math.Sqrt(count));
+        const float spacing = .78f;
+        float length = side * spacing, widthRoad = .064f + .02f * access.Level;
+        var paving = Mat(access.Level == 0 ? "907d62" : "64727a");
+        for (int k = 0; k <= side; k++)
+        {
+            float offset = k * spacing - length / 2;
+            Box(node, new Vector3(length, .025f, widthRoad), new Vector3(0, 0, offset), paving);
+            Box(node, new Vector3(widthRoad, .026f, length), new Vector3(offset, 0, 0), paving);
+        }
         for (int i = 0; i < count; i++)
         {
-            float angle = i * 2.39996f, distance = 0.42f * Mathf.Sqrt(i) * grow;
-            var at = new Vector3(Mathf.Cos(angle) * distance, 0, Mathf.Sin(angle) * distance);
+            float origin = (spacing - length) / 2;
+            var at = new Vector3(origin + (i % side) * spacing, 0, origin + (i / side) * spacing);
             float width = 0.32f + 0.22f * Hash(c.Id, i, 1), height = (0.35f + 1.1f * Hash(c.Id, i, 2)) * grow;
             Box(node, new Vector3(width, height, width * (0.8f + 0.4f * Hash(c.Id, i, 3))), at, Mat(i % 3 == 0 ? "c9c2b2" : "e2ddd0"));
         }
